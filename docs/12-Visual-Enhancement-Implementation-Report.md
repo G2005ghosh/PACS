@@ -1,94 +1,88 @@
-# BFMS PACS — Premium Dynamic UI/UX Visual Enhancement Report
+# BFMS PACS — Advanced Enterprise UI/UX & Module-Level Transformation Report
 
 **Date:** 2026-12-28  
 **Git Branch:** `feature/review-only-ui-prototype`  
-**Scope:** `d:\PC\Blogs\pacs\frontend\` (review-only frontend prototype — zero backend, MongoDB, auth, or payment changes)  
-**New Dependencies Added:** **0** (reused existing React, TypeScript, Vite, React Router, Recharts, and Lucide icons)
+**Scope:** `d:\PC\Blogs\pacs\frontend\` (review-only frontend prototype — zero backend, MongoDB, auth, or Razorpay changes)  
+**New Dependencies Added:** **0**
 
 ---
 
-## 1. Visual Design Direction & Final Color Palette
+## 1. Visual Identity & Final Color Palette (Zero Violet/Purple)
 
-**Updated Final Palette (zero violet/purple accents remaining):**
 | Role | Color Name | Hex | Applied To |
 |---|---|---|---|
-| Sidebar & Dark Anchor | **Deep Teal** | `#123B3A` | Sidebar gradient (`#123B3A` → `#0E2F2E`), hero banner base, toast background, modal/drawer backdrop tint, active tabs/pending badges, secondary chart series |
-| Primary Brand Accent | **Emerald Green** | `#159B78` | Primary buttons, active indicators, focus rings, timeline nodes, KPI default accent, primary chart series |
+| Sidebar & Dark Anchor | **Deep Teal** | `#123B3A` | Sidebar gradient (`#123B3A` → `#0E2F2E`), hero banner base, toast background, modal/drawer backdrop tint, secondary chart series, pending badges |
+| Primary Brand Accent | **Emerald Green** | `#159B78` | Primary buttons, active indicators, active KPI filter ring, focus rings, timeline nodes, primary chart series |
 | Content Surface | **White** | `#FFFFFF` | Cards, tables, forms, modals, top header, tooltips |
 | Application Background | **Soft Mint** | `#F2F7F5` | Main page canvas, unread notification tint, neutral badge fill |
 | Primary Typography | **Dark Slate** | `#263746` | Headings, body text, table cells, chart axis labels |
-| Soft Highlight / Tint | **Pale Green** | `#DCEFE8` | Scope chips, pending/approval badges, active tab bg, info notices, KPI bar tracks, subtle borders & chart gridlines |
+| Soft Highlight / Tint | **Pale Green** | `#DCEFE8` | Scope chips, pending/approval badges, active tab background, info notices, KPI tracks, chart gridlines |
 
-- **Semantic Status Colors (Preserved):** Success (`#15803d`), Warning (`#a15c07`), Danger/Error (`#b42318`), Info (`#1d5d8c`).
-- **Removed:** All previous violet/purple (`#6d28d9`, `#f5f3ff`, `#ddd6fe`) and old navy/blue theme accents.
-- **Depth & Hierarchy:** Multi-layer Deep Teal-tinted shadows (`--shadow-xs` to `--shadow-lg`), consistent border radii (`12px` hero/modals, `10px` cards, `7px` controls), `tabular-nums` alignment on KPI metrics.
-- **Avoided:** Excessive gradients, unnecessary 3D effects, flashy loops, cluttered headers.
+Semantic status colors preserved: Success (`#15803d`), Warning (`#a15c07`), Danger (`#b42318`), Info (`#1d5d8c`).
 
 ---
 
-## 2. Updated Components
+## 2. Shared Interactive Component Upgrades ([UI.tsx](file:///d:/PC/Blogs/pacs/frontend/src/components/UI.tsx))
 
-| File | Key Enhancements |
-|---|---|
-| [frontend/src/styles.css](file:///d:/PC/Blogs/pacs/frontend/src/styles.css) | Complete design token system, navy/teal sidebar, sticky frosted header, Prototype Tools popover, alternating striped tables with sticky headers & hover highlights, refined forms/focus rings, hero welcome banner, KPI accent bars & ratio tracks, modal/popover/toast/page animations, and full `@media (prefers-reduced-motion: reduce)` override. |
-| [frontend/src/layouts/Layout.tsx](file:///d:/PC/Blogs/pacs/frontend/src/layouts/Layout.tsx) | Sleek sticky header with scope indicator pill, compact **collapsible Prototype Tools popover** (housing **Dev Role Preview Switcher**, **Login Preview**, and all **5 System State links**: `403`, `404`, `500`, `Session`, `409/423`), live notification bell, user initials profile chip, smooth route-keyed page transitions, and persistent **`DEMO DATA — NOT LIVE GOVERNMENT DATA`** banner. |
-| [frontend/src/components/UI.tsx](file:///d:/PC/Blogs/pacs/frontend/src/components/UI.tsx) | Upgraded `KpiCard` with smooth `requestAnimationFrame` **count-up animation** (disabled automatically when `prefers-reduced-motion` is set), top accent bar, tinted icon badge, and optional ratio `progress` bar. Upgraded `Modal` with **Escape-key close** and smooth entrance transitions. |
-| [frontend/src/features/dashboard/DashboardPage.tsx](file:///d:/PC/Blogs/pacs/frontend/src/features/dashboard/DashboardPage.tsx) | Added navy/teal **welcome hero banner** with active jurisdiction/date/`DEMO DATA` pills and integrated `Normal`/`Loading`/`Empty`/`Error` toggle bar; upgraded KPI cards with real demo ratios; enhanced **Recharts** bar, donut pie, and line charts with custom tooltips, refined axes, smooth animations, and rounded bars; upgraded notification severity left-accent borders. |
-
----
-
-## 3. Module-Wise Visual Improvements
-
-Because all 13 modules (`Users`, `Data Upload`, `Complaints`, `Solutions`, `Notifications`, `Reports`, `Attendance`, `PACS & Bank Status`, `Loan & Bank Accounts`, `Assets`, `File Movement`, `Settings & Masters`, `Audit Logs`) plus Auth and the 5 System States inherit the shared design tokens, tables, tabs, badges, notices, modals, timelines, and buttons from `styles.css` + `UI.tsx`, **every screen** received:
-- Sticky uppercase table headers, subtle zebra striping, and hover row highlighting.
-- Bordered pill status badges with accessible contrast.
-- Consistent focus rings (`teal`), smooth button press/hover depth, and upgraded form spacing.
-- Polished modal headers/footers with backdrop blur and Escape-key dismissal.
-- Teal-accented timeline nodes for Complaints, Assets, and File Movement histories.
+- **`KpiCard`:** Now supports **`onClick` + `active` click-to-filter** (`aria-pressed`, Emerald active ring), `requestAnimationFrame` count-up animation (respecting `prefers-reduced-motion`), accent top bar, icon badge, optional ratio `progress` bar, and optional **`MiniSparkline`** SVG.
+- **`ChartCard`:** Standardized analytical chart card wrapper with title, subtitle, `DEMO DATA` badge, and responsive container height.
+- **`PaginationBar`:** Reusable working Prev/Next pagination with record range display.
+- **`THEME_COLORS` & `CHART_TOOLTIP_STYLE`:** Single source of truth for all Recharts visualizations across every module.
+- **`Modal`:** Escape-key dismissal, backdrop blur, smooth pop-in animation.
 
 ---
 
-## 4. Animations & Micro-Interactions (`prefers-reduced-motion` Compliant)
+## 3. Page-by-Page Redesign, KPIs & Visualizations
 
-- **Page Transition:** `pageEnter` subtle fade + `6px` lift (`0.24s`).
-- **KPI Cards:** Hover elevation (`translateY(-2px)` + `--shadow-md`) + `requestAnimationFrame` numeric count-up (`480ms` cubic ease-out) + animated ratio fill bars.
-- **Sidebar:** Smooth `width` collapse (`262px` ↔ `74px`), hover nudge, active left teal bar.
-- **Popovers & Modals:** `popoverIn`, `modalBackdropIn`, `modalPopIn`.
-- **Toasts:** `toastSlideIn` with teal left accent border.
-- **Charts:** Recharts `isAnimationActive` entrance animations on bar, line, and donut pie charts.
-- **Skeleton Loaders:** Subtle shimmer animation.
-- **Reduced Motion:** `@media (prefers-reduced-motion: reduce)` disables animations/transitions and skips KPI count-up interpolation.
+All KPIs and charts compute directly from the **same local demo state** (`useApp()` / `demoData.ts`) — zero inconsistent numbers.
 
----
-
-## 5. Responsive Design
-
-- **Desktop (`>=1280px`):** `262px` collapsible sidebar, 4–5 KPI cards/row, 2-col charts, full sticky-header tables.
-- **Tablet (`768px–1279px`):** `74px` icon rail, 2-col KPIs, stacked charts, scrollable tables.
-- **Mobile (`<768px`):** Off-canvas drawer with blurred backdrop, 1-col KPIs, `44px` minimum touch targets, hidden secondary profile text to prevent header crowding, stacked mobile cards for dense tables, accordion role-permission matrix.
-
----
-
-## 6. Preserved Functionality & Compliance
-
-- All routes, 7 role dashboards, provisional Operator Preview, demo data, search/filters, modals, simulated workflows, 5 system-state screens, and `DEMO DATA` disclaimer preserved untouched.
-- Zero RBAC rule changes; zero backend APIs, MongoDB, auth, or Razorpay code added.
-- Attendance never shows `0` when unavailable; bank numbers remain masked; asset disposal remains separate (`assets:dispose`).
+| Module | Click-to-Filter / Live KPIs | Visualizations (Recharts) | Interactive Features |
+|---|---|---|---|
+| **A. Overview Dashboard** (`UI-DSH-01`–`07` + Provisional `OPERATOR_PREVIEW`) | Societies, PACS, Active Users, Uploads, Complaints, Attendance (`API N/A` — never `0`), PACS/Bank Mismatch, Assets, Files | District Performance Bar / Complaint Status Donut Pie + 6-Month Complaint Trend Line | Hero state toggles (`Normal`/`Loading`/`Empty`/`Error`), permission-gated Quick Actions, searchable My Pending Work |
+| **B. User Management** (`UsersPage.tsx`) | Total, Active, Locked, Deactivated, Pending Items | Role Distribution Horizontal Bar + Account Status Donut Pie *(clickable)* | Search, Status/Role/District filters, pagination, User Profile modal, Create User & Deactivation/Handover modals |
+| **C. Data Uploads** (`UploadsPage.tsx`) | Total, Completed, Partial, Failed, Duplicate Rows | Stacked Batch Outcome Bar + Overall Row Quality Donut Pie | Click batch to inspect, row-level filter tabs, mobile stacked cards, simulated export & re-upload |
+| **D. Complaints** (`ComplaintsPage.tsx`) | Total, Open/Pending, Escalated, Overdue, Resolved/Closed | Status Donut Pie *(clickable)* + Priority Bar *(clickable)* + 6-Month Trend Line | Search, Status/Priority/Overdue filters, pagination, Detail modal w/ timeline & transitions |
+| **E. Solutions** (`SolutionsPage.tsx`) | Submitted, Pending Verification, Verified, Rejected, Unresolved Complaints (`FR-021`) | Verification Status Donut Pie *(clickable)* + Submissions by Officer Bar | Separation-of-duties notice, Review/Verify/Reject modal w/ mandatory remarks |
+| **F. Notifications** (`NotificationsPage.tsx`) | Total, Unread, Read, Critical, Warnings | Alerts by Module Bar + Severity Donut Pie *(clickable)* | Search, severity filter, All/Unread/Rules tabs, Mark Read / Mark All Read |
+| **G. Reports & Analytics** (`ReportsPage.tsx`) | Report Categories, Completed Exports, Queued Jobs, Districts Covered | **Dynamic chart switches per selected report** (District Bar, Trend Line, Bank Pie, Asset Pie, Loan Bar, Upload Stacked Bar) | Category/district/date filters, live preview summary, simulated async Excel/PDF export history |
+| **H. Daily Attendance** (`AttendancePage.tsx`) | Tracked Units, Present *(reported only)*, Absent *(reported only)*, Missing/API N/A *(never `0`)*, Attendance Rate *(valid denominator only)* | Reported PACS Stacked Bar (excludes unavailable!) + Sync Status Donut Pie | Daily / Missing & Delayed / API Sync Logs tabs, `UQ-07` warning banner |
+| **I. PACS & Bank Status** (`PacsBankPage.tsx`) | Total Compared, Matched, Mismatched, Missing Bank, Pending Review | Match vs. Mismatch Donut Pie *(clickable)* + District Reconciliation Stacked Bar | Manual-only notice (no auto-change!), Manual Import Fallback `[UQ-08]`, side-by-side Verification modal (vertical on mobile) |
+| **J. Loans & Bank Accounts** (`LoansBanksPage.tsx`) | Loan Types, Linked Records, Active Demo Accts, Protected (Masked) | Accounts by Loan Category Bar + Account Status Donut Pie | Search, Masked defaults, Add Loan Type modal, Audited Reveal modal `[UQ-10]` |
+| **K. Asset Inventory** (`AssetsPage.tsx`) | Total, Active, Transferred, Damaged, Disposed | Asset Status Donut Pie *(clickable)* + Quantity by Category Bar | Search/status filter, Detail timeline modal, **separate** `assets:forward`, `assets:update` (no dispose), and privileged `assets:dispose` modal |
+| **L. File Movement** (`FilesPage.tsx`) | Total, Pending Ack (Inbox), Under Processing, Overdue, Closed | Files by Department Bar + Pending vs. Closed Donut Pie | All/Inbox/Overdue/Closed tabs, search, dual-scope (`PRM-01`) visibility, Acknowledge/Forward/Return/Approve/Close + timeline |
+| **M. Settings & Audit** (`SettingsPages.tsx`) | Districts, Societies, Departments (`REQ-01`), RBAC Modules, Audit Events | Organizational Footprint Bar (Societies & PACS per District) | Config, Districts, Societies, PACS (separate `update_profile` vs `change_status`), Departments, Responsive Role Matrix (accordions on mobile), filterable Read-Only Audit Logs |
 
 ---
 
-## 7. Verification Results
+## 4. Responsive & Accessibility Compliance
+
+- **Desktop (`>=1280px`):** `262px` collapsible Deep Teal sidebar, 4–5 KPI cards/row, 2–3 column analytics charts, sticky-header tables.
+- **Tablet (`768px–1279px`):** `74px` icon rail, 2-column KPIs, stacked charts, scrollable tables.
+- **Mobile (`<768px`):** Off-canvas drawer, 1-column KPIs, `44px` touch targets, stacked data cards, vertical PACS/Bank comparison modal, accordion role-permission matrix, zero horizontal overflow.
+- **Reduced Motion:** Full `@media (prefers-reduced-motion: reduce)` override disables CSS animations/transitions and skips KPI count-up interpolation.
+
+---
+
+## 5. Preserved Features & Strict Compliance
+
+- All 7 approved SRS roles + provisional `OPERATOR_PREVIEW` preserved with role-filtered navigation and widgets.
+- All 5 system states (`/states/403`, `/404`, `/500`, `/session-expired`, `/conflict`) accessible from **Prototype Tools** popover.
+- Persistent **`DEMO DATA — NOT LIVE GOVERNMENT DATA`** top banner and `[PENDING APPROVAL]` markers.
+- Zero backend APIs, zero MongoDB Atlas, zero real authentication, zero Razorpay code added.
+
+---
+
+## 6. Executed Verification Results
 
 | Check | Command | Actual Result |
 |---|---|---|
-| Purple/Violet Accent Scan | `Select-String` across `frontend/src/` | **PASS** — 0 violet/purple hex colors remaining |
 | TypeScript Check | `npm --prefix d:\PC\Blogs\pacs\frontend run typecheck` | **PASS** — 0 errors |
-| Production Build | `npm --prefix d:\PC\Blogs\pacs\frontend run build` | **PASS** — 2015 modules transformed in 7.05s (`index-CcIoqd5O.css` 20.28 kB / 4.92 kB gzip, `index-BjcKSFaP.js` 754.67 kB / 206.06 kB gzip) |
-| Visual Browser Testing | Not executed in this session | **NOT RUN** — run `cd frontend && npm run dev` locally to visually inspect each route, chart, and mobile viewport. |
+| Production Build | `npm --prefix d:\PC\Blogs\pacs\frontend run build` | **PASS** — 2015 modules transformed in 6.96s (`index-BQBMNybD.css` 20.46 kB / 4.96 kB gzip, `index-D-GJkcml.js` 799.88 kB / 215.06 kB gzip) |
+| Interactive Browser E2E Walkthrough | Not executed in this session | **NOT RUN** — run `cd frontend && npm run dev` locally to visually test every chart, filter, modal, and mobile viewport. |
 
 ---
 
-## 8. Remaining Issues / Pending Items
+## 7. Remaining Issues / Pending Items
 
-- Vite reports single JS chunk `>500 kB` (Recharts included; acceptable for review-only prototype — apply route-level `React.lazy` code splitting during production build).
-- All stakeholder approvals (`ADR-01`–`06`, `UQ-01`–`13`), missing Operator reference files (`Dashboard Solution.docx` & wireframe image), and Bucket 2 pre-coding items remain unchanged and pending.
+- Vite reports single JS chunk `>500 kB` (Recharts bundled eagerly — apply route-level `React.lazy` code splitting during production implementation).
+- Pending approvals (`ADR-01`–`06`, `UQ-01`–`13`, missing Operator reference files `Dashboard Solution.docx` & wireframe image) and Bucket 2 pre-coding items remain unchanged.

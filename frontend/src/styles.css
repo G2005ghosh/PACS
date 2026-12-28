@@ -629,6 +629,19 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   border-color: var(--border-strong);
 }
 
+.kpi-interactive {
+  text-align: left;
+  width: 100%;
+  font: inherit;
+  cursor: pointer;
+}
+
+.kpi-active {
+  border-color: var(--emerald);
+  box-shadow: 0 0 0 2px rgba(21, 155, 120, 0.22), var(--shadow-md);
+  background: #F6FBF9;
+}
+
 .kpi-top {
   display: flex;
   align-items: center;
