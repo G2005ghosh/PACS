@@ -7,6 +7,7 @@ import {
 import {
   Building2, Users, Upload, MessageSquareWarning, CalendarCheck, GitCompareArrows,
   Package, FolderKanban, ShieldAlert, Plus, RefreshCw, FileSpreadsheet, BookOpen,
+  ShieldCheck, Calendar,
 } from 'lucide-react';
 import { useApp } from '../../AppContext';
 import {
@@ -19,10 +20,19 @@ import {
   DEMO_SOCIETIES,
 } from '../../data/demoData';
 import {
-  Badge, EmptyState, KpiCard, Notice, PageHeader, PendingTag, SkeletonBlock, statusVariant,
+  Badge, EmptyState, KpiCard, Notice, PendingTag, SkeletonBlock, statusVariant,
 } from '../../components/UI';
 
-const PIE_COLORS = ['#b42318', '#a15c07', '#175cd3', '#18794e'];
+const PIE_COLORS = ['#b42318', '#d97706', '#12508a', '#0d9488'];
+
+const TOOLTIP_STYLE: React.CSSProperties = {
+  background: '#ffffff',
+  border: '1px solid #cbd5e1',
+  borderRadius: 8,
+  boxShadow: '0 8px 20px rgba(15, 23, 42, 0.12)',
+  fontSize: 12.5,
+  padding: '8px 10px',
+};
 
 export const DashboardPage: React.FC = () => {
   const {
@@ -35,18 +45,21 @@ export const DashboardPage: React.FC = () => {
 
   const pendingComplaints = complaints.filter((c) => c.status !== 'CLOSED');
   const overdueComplaints = complaints.filter((c) => c.overdue && c.status !== 'CLOSED');
+  const resolvedComplaints = complaints.filter((c) => c.status === 'CLOSED');
   const pendingFiles = files.filter((f) => f.status !== 'CLOSED');
   const overdueFiles = files.filter((f) => f.overdue && f.status !== 'CLOSED');
   const mismatchedBank = pacsBank.filter((p) => p.result !== 'MATCHED');
+  const matchedBank = pacsBank.filter((p) => p.result === 'MATCHED');
   const rejectedUploads = uploads.reduce((sum, u) => sum + u.rejectedRows, 0);
   const duplicateUploads = uploads.reduce((sum, u) => sum + u.duplicateRows, 0);
+  const completedUploads = uploads.filter((u) => u.status === 'COMPLETED').length;
   const pendingSolutions = solutions.filter((s) => s.verificationStatus === 'PENDING');
 
   const complaintPie = [
     { name: 'Escalated', value: complaints.filter((c) => c.status === 'ESCALATED').length },
     { name: 'In Process', value: complaints.filter((c) => ['UNDER_PROCESS', 'ASSIGNED'].includes(c.status)).length },
     { name: 'Solution Sub.', value: complaints.filter((c) => c.status === 'SOLUTION_SUBMITTED').length },
-    { name: 'Closed', value: complaints.filter((c) => c.status === 'CLOSED').length },
+    { name: 'Closed', value: resolvedComplaints.length },
   ].filter((d) => d.value > 0);
 
   const pendingWorkRows = [
@@ -64,25 +77,38 @@ export const DashboardPage: React.FC = () => {
     })),
   ].filter((r) => `${r.id} ${r.type} ${r.title} ${r.jurisdiction}`.toLowerCase().includes(workSearch.toLowerCase()));
 
-  const renderStateSwitcher = () => (
-    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-      <span style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>Demo State:</span>
-      {(['normal', 'loading', 'empty', 'error'] as const).map((st) => (
-        <button
-          key={st}
-          className={`btn btn-sm ${viewState === st ? 'btn-primary' : ''}`}
-          onClick={() => setViewState(st)}
-        >
-          {st.charAt(0).toUpperCase() + st.slice(1)}
-        </button>
-      ))}
-    </div>
+  const renderHero = (subtitleOverride?: string) => (
+    <section className="hero-banner">
+      <div style={{ zIndex: 1 }}>
+        <h1 className="hero-title">{role.label}</h1>
+        <p className="hero-subtitle">{subtitleOverride ?? role.description}</p>
+        <div className="hero-meta-row">
+          <span className="hero-pill"><ShieldCheck size={13} /> {role.scopeBadge}</span>
+          <span className="hero-pill"><Calendar size={13} /> Snapshot: Dec 28, 2026</span>
+          <span className="hero-pill" style={{ background: 'rgba(234, 179, 8, 0.25)', borderColor: 'rgba(253, 224, 71, 0.4)' }}>
+            DEMO DATA
+          </span>
+        </div>
+      </div>
+
+      <div className="hero-state-bar" role="group" aria-label="Dashboard demo view state">
+        {(['normal', 'loading', 'empty', 'error'] as const).map((st) => (
+          <button
+            key={st}
+            className={`hero-state-btn ${viewState === st ? 'active' : ''}`}
+            onClick={() => setViewState(st)}
+          >
+            {st.charAt(0).toUpperCase() + st.slice(1)}
+          </button>
+        ))}
+      </div>
+    </section>
   );
 
   if (viewState === 'loading') {
     return (
       <>
-        <PageHeader title={`${role.shortLabel} Dashboard`} subtitle="Simulated loading skeleton state" actions={renderStateSwitcher()} />
+        {renderHero('Simulated loading skeleton state')}
         <div className="kpi-grid">{[1, 2, 3, 4].map((i) => <div key={i} className="card"><SkeletonBlock rows={2} /></div>)}</div>
         <div className="card"><SkeletonBlock rows={6} /></div>
       </>
@@ -92,7 +118,7 @@ export const DashboardPage: React.FC = () => {
   if (viewState === 'empty') {
     return (
       <>
-        <PageHeader title={`${role.shortLabel} Dashboard`} subtitle="Simulated empty-data state (never uses fake zero stats)" actions={renderStateSwitcher()} />
+        {renderHero('Simulated empty-data state — dashboards never fabricate zeros')}
         <div className="card">
           <EmptyState
             title="No records available for this jurisdiction"
@@ -107,31 +133,28 @@ export const DashboardPage: React.FC = () => {
   if (viewState === 'error') {
     return (
       <>
-        <PageHeader title={`${role.shortLabel} Dashboard`} subtitle="Simulated API error state" actions={renderStateSwitcher()} />
+        {renderHero('Simulated API error state')}
         <Notice variant="danger">
           <strong>Unable to load live dashboard metrics (DEMO ERROR STATE).</strong> Request ID: <code>req-demo-err-500</code>.
-          No fabricated fallback figures are shown. <button className="btn btn-sm" style={{ marginLeft: 8 }} onClick={() => setViewState('normal')}>Retry</button>
+          No fabricated fallback figures are shown.{' '}
+          <button className="btn btn-sm" style={{ marginLeft: 8 }} onClick={() => setViewState('normal')}>Retry</button>
         </Notice>
       </>
     );
   }
 
-  // e-Course User (isolated — zero PACS/bank access)
+  // e-Course User (strictly isolated)
   if (roleKey === 'ECOURSE_USER') {
     return (
       <>
-        <PageHeader
-          title="e-Course User Dashboard"
-          subtitle="Restricted strictly to assigned courses · Zero access to PACS, banking, complaints, assets or files"
-          actions={renderStateSwitcher()}
-        />
+        {renderHero('Restricted strictly to assigned courses · Zero access to PACS, banking, complaints, assets or files')}
         <Notice variant="info">
           <strong>e-Course Module Placeholder</strong> <PendingTag label="PENDING APPROVAL — UQ-02" /> — The SRS lists e-Course users in §2.1/§2.2 without functional requirements in §3 or §6. No unapproved course logic has been invented.
         </Notice>
         <div className="kpi-grid cols-3">
-          <KpiCard label="Assigned Courses" value="—" meta="Pending UQ-02 module spec" icon={<BookOpen size={17} />} />
-          <KpiCard label="Completed Courses" value="—" meta="Pending UQ-02 module spec" icon={<BookOpen size={17} />} />
-          <KpiCard label="Unread Notifications" value={notifications.filter((n) => !n.read).length} meta="Demo in-app alerts" icon={<ShieldAlert size={17} />} />
+          <KpiCard label="Assigned Courses" value="—" meta="Pending UQ-02 module spec" icon={<BookOpen size={18} />} accent="#12508a" />
+          <KpiCard label="Completed Courses" value="—" meta="Pending UQ-02 module spec" icon={<BookOpen size={18} />} accent="#0d9488" />
+          <KpiCard label="Unread Notifications" value={notifications.filter((n) => !n.read).length} meta="Demo in-app alerts" icon={<ShieldAlert size={18} />} accent="#d97706" />
         </div>
         <div className="card">
           <EmptyState
@@ -147,18 +170,14 @@ export const DashboardPage: React.FC = () => {
   if (roleKey === 'OTHER_USER') {
     return (
       <>
-        <PageHeader
-          title="Authorized Module Dashboard (Custom Scope)"
-          subtitle="Dynamically renders ONLY widgets for granted permissions — fail-closed if allow-list is empty"
-          actions={renderStateSwitcher()}
-        />
+        {renderHero('Dynamically renders ONLY widgets for granted permissions — fail-closed if allow-list is empty')}
         <Notice variant="info">
           Showing demo custom permission bundle: <strong>Assets &amp; File Movement only</strong>. Complaints, Banking, Uploads, Attendance, Users &amp; Settings are hidden.
         </Notice>
         <div className="kpi-grid cols-3">
-          <KpiCard label="Assigned Assets" value={assets.length} meta="Demo custom scope" icon={<Package size={17} />} />
-          <KpiCard label="Pending Files" value={pendingFiles.length} meta={`${overdueFiles.length} overdue`} icon={<FolderKanban size={17} />} />
-          <KpiCard label="Unread Notifications" value={notifications.filter((n) => !n.read).length} meta="Self-scoped alerts" icon={<ShieldAlert size={17} />} />
+          <KpiCard label="Assigned Assets" value={assets.length} meta="Demo custom scope" icon={<Package size={18} />} accent="#0d9488" />
+          <KpiCard label="Pending Files" value={pendingFiles.length} meta={`${overdueFiles.length} overdue`} icon={<FolderKanban size={18} />} accent="#12508a" />
+          <KpiCard label="Unread Notifications" value={notifications.filter((n) => !n.read).length} meta="Self-scoped alerts" icon={<ShieldAlert size={18} />} accent="#d97706" />
         </div>
         <div className="grid-2">
           <div className="card">
@@ -166,7 +185,7 @@ export const DashboardPage: React.FC = () => {
             <div className="table-wrap">
               <table className="data-table">
                 <thead><tr><th>Asset ID</th><th>Name</th><th>Status</th></tr></thead>
-                <tbody>{assets.map((a) => <tr key={a.id}><td>{a.assetId}</td><td>{a.name}</td><td><Badge variant={statusVariant(a.status)}>{a.status}</Badge></td></tr>)}</tbody>
+                <tbody>{assets.map((a) => <tr key={a.id}><td><strong>{a.assetId}</strong></td><td>{a.name}</td><td><Badge variant={statusVariant(a.status)}>{a.status}</Badge></td></tr>)}</tbody>
               </table>
             </div>
           </div>
@@ -175,7 +194,7 @@ export const DashboardPage: React.FC = () => {
             <div className="table-wrap">
               <table className="data-table">
                 <thead><tr><th>File No.</th><th>Subject</th><th>Status</th></tr></thead>
-                <tbody>{pendingFiles.map((f) => <tr key={f.id}><td>{f.fileNumber}</td><td>{f.subject}</td><td><Badge variant={statusVariant(f.status)}>{f.status}</Badge></td></tr>)}</tbody>
+                <tbody>{pendingFiles.map((f) => <tr key={f.id}><td><strong>{f.fileNumber}</strong></td><td>{f.subject}</td><td><Badge variant={statusVariant(f.status)}>{f.status}</Badge></td></tr>)}</tbody>
               </table>
             </div>
           </div>
@@ -186,11 +205,7 @@ export const DashboardPage: React.FC = () => {
 
   return (
     <>
-      <PageHeader
-        title={`${role.label} — Dashboard`}
-        subtitle={`${role.description} · Showing DEMO DATA — NOT LIVE GOVERNMENT DATA`}
-        actions={renderStateSwitcher()}
-      />
+      {renderHero()}
 
       {roleKey === 'OPERATOR_PREVIEW' && (
         <Notice variant="warning">
@@ -204,11 +219,11 @@ export const DashboardPage: React.FC = () => {
         </Notice>
       )}
 
-      {/* Quick Actions (permission-gated) */}
-      <div className="card" style={{ padding: '12px 16px' }}>
-        <div className="card-header" style={{ marginBottom: 8 }}>
-          <h3 className="card-title">Quick Actions (Permission-Gated Preview)</h3>
-          <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Actions appear only for granted demo permissions</span>
+      {/* Quick Actions */}
+      <div className="card" style={{ padding: '14px 18px' }}>
+        <div className="card-header" style={{ marginBottom: 10 }}>
+          <h3 className="card-title">Quick Actions</h3>
+          <span style={{ fontSize: 12, color: 'var(--text-soft)' }}>Visibility matches active role&apos;s demo permissions</span>
         </div>
         <div className="quick-actions">
           {hasPerm('users:create') && <button className="btn btn-primary btn-sm" onClick={() => navigate('/users')}><Plus size={14} /> Create User</button>}
@@ -224,56 +239,88 @@ export const DashboardPage: React.FC = () => {
       {/* KPI Cards */}
       <div className={`kpi-grid ${roleKey === 'CENTRAL_ADMIN' ? 'cols-5' : ''}`}>
         {(roleKey === 'CENTRAL_ADMIN' || roleKey === 'CEO_DRC') && (
-          <KpiCard label="Total Societies" value={DEMO_SOCIETIES.length} meta={`${DEMO_DISTRICTS.length} districts (demo)`} icon={<Building2 size={16} />} />
+          <KpiCard label="Total Societies" value={DEMO_SOCIETIES.length} meta={`${DEMO_DISTRICTS.length} districts (demo)`} icon={<Building2 size={18} />} accent="#12508a" />
         )}
-        <KpiCard label="Registered PACS" value={roleKey === 'PACS_USER' ? 1 : 4} meta={roleKey === 'PACS_USER' ? 'Own PACS only' : 'Demo dataset'} icon={<Building2 size={16} />} />
+        <KpiCard label="Registered PACS" value={roleKey === 'PACS_USER' ? 1 : 4} meta={roleKey === 'PACS_USER' ? 'Own PACS only' : 'Demo dataset'} icon={<Building2 size={18} />} accent="#0d9488" />
         {(roleKey === 'CENTRAL_ADMIN' || roleKey === 'SOCIETY_ADMIN') && (
-          <KpiCard label="Active Users" value={6} meta="1 locked (demo)" icon={<Users size={16} />} />
+          <KpiCard label="Active Users" value={6} meta="1 locked (demo)" icon={<Users size={18} />} accent="#12508a" progress={(6 / 7) * 100} />
         )}
-        <KpiCard label="Data Uploads" value={uploads.length} meta={`${rejectedUploads} rejected · ${duplicateUploads} dup`} icon={<Upload size={16} />} />
-        <KpiCard label="Complaints" value={complaints.length} meta={`${pendingComplaints.length} pending · ${overdueComplaints.length} overdue`} icon={<MessageSquareWarning size={16} />} accent="#b42318" />
+        <KpiCard
+          label="Data Uploads"
+          value={uploads.length}
+          meta={`${rejectedUploads} rejected · ${duplicateUploads} dup`}
+          icon={<Upload size={18} />}
+          accent="#0d9488"
+          progress={uploads.length ? (completedUploads / uploads.length) * 100 : undefined}
+        />
+        <KpiCard
+          label="Complaints"
+          value={complaints.length}
+          meta={`${pendingComplaints.length} pending · ${overdueComplaints.length} overdue`}
+          icon={<MessageSquareWarning size={18} />}
+          accent="#b42318"
+          progress={complaints.length ? (resolvedComplaints.length / complaints.length) * 100 : undefined}
+        />
         <KpiCard
           label="Daily Attendance"
           value="API N/A"
           meta="Unavailable [UQ-07] — never shown as 0"
-          icon={<CalendarCheck size={16} />}
-          accent="#a15c07"
+          icon={<CalendarCheck size={18} />}
+          accent="#d97706"
         />
-        <KpiCard label="PACS / Bank Status" value={mismatchedBank.length} meta="Mismatch / missing records" icon={<GitCompareArrows size={16} />} accent="#b42318" />
-        <KpiCard label="Assets" value={assets.length} meta={`${assets.filter((a) => a.status === 'DAMAGED').length} damaged`} icon={<Package size={16} />} />
-        <KpiCard label="File Movement" value={pendingFiles.length} meta={`${overdueFiles.length} overdue`} icon={<FolderKanban size={16} />} />
+        <KpiCard
+          label="PACS / Bank Mismatch"
+          value={mismatchedBank.length}
+          meta={`${matchedBank.length} matched (demo)`}
+          icon={<GitCompareArrows size={18} />}
+          accent="#b42318"
+          progress={pacsBank.length ? (matchedBank.length / pacsBank.length) * 100 : undefined}
+        />
+        <KpiCard label="Assets" value={assets.length} meta={`${assets.filter((a) => a.status === 'DAMAGED').length} damaged`} icon={<Package size={18} />} accent="#12508a" />
+        <KpiCard label="File Movement" value={pendingFiles.length} meta={`${overdueFiles.length} overdue`} icon={<FolderKanban size={18} />} accent="#0d9488" />
       </div>
 
-      {/* Charts Row */}
+      {/* Charts */}
       <div className="grid-2">
         <div className="card">
           <div className="card-header">
             <h3 className="card-title">
               {roleKey === 'CENTRAL_ADMIN' || roleKey === 'CEO_DRC'
-                ? 'District-wise Performance (DEMO DATA)'
-                : 'Complaint Status Breakdown (DEMO DATA)'}
+                ? 'District-wise Performance'
+                : 'Complaint Status Breakdown'}
             </h3>
+            <Badge variant="neutral">DEMO DATA</Badge>
           </div>
           <div className="chart-box">
             <ResponsiveContainer width="100%" height="100%">
               {roleKey === 'CENTRAL_ADMIN' || roleKey === 'CEO_DRC' ? (
-                <BarChart data={CHART_DISTRICT_DATA}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e5ebf1" />
-                  <XAxis dataKey="district" />
-                  <YAxis />
-                  <Tooltip />
-                  <Legend />
-                  <Bar dataKey="resolved" name="Resolved" fill="#18794e" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="pending" name="Pending" fill="#a15c07" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="mismatches" name="Bank Mismatch" fill="#b42318" radius={[4, 4, 0, 0]} />
+                <BarChart data={CHART_DISTRICT_DATA} barGap={6}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                  <XAxis dataKey="district" tick={{ fill: '#475569', fontSize: 12 }} axisLine={{ stroke: '#cbd5e1' }} />
+                  <YAxis tick={{ fill: '#475569', fontSize: 12 }} axisLine={false} tickLine={false} />
+                  <Tooltip contentStyle={TOOLTIP_STYLE} />
+                  <Legend wrapperStyle={{ fontSize: 12 }} />
+                  <Bar dataKey="resolved" name="Resolved" fill="#0d9488" radius={[5, 5, 0, 0]} isAnimationActive />
+                  <Bar dataKey="pending" name="Pending" fill="#d97706" radius={[5, 5, 0, 0]} isAnimationActive />
+                  <Bar dataKey="mismatches" name="Bank Mismatch" fill="#b42318" radius={[5, 5, 0, 0]} isAnimationActive />
                 </BarChart>
               ) : (
                 <PieChart>
-                  <Pie data={complaintPie} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={80} label>
+                  <Pie
+                    data={complaintPie}
+                    dataKey="value"
+                    nameKey="name"
+                    cx="50%"
+                    cy="50%"
+                    innerRadius={48}
+                    outerRadius={84}
+                    paddingAngle={3}
+                    isAnimationActive
+                  >
                     {complaintPie.map((_, idx) => <Cell key={idx} fill={PIE_COLORS[idx % PIE_COLORS.length]} />)}
                   </Pie>
-                  <Tooltip />
-                  <Legend />
+                  <Tooltip contentStyle={TOOLTIP_STYLE} />
+                  <Legend wrapperStyle={{ fontSize: 12 }} />
                 </PieChart>
               )}
             </ResponsiveContainer>
@@ -281,33 +328,36 @@ export const DashboardPage: React.FC = () => {
         </div>
 
         <div className="card">
-          <div className="card-header"><h3 className="card-title">Complaint Trend (Opened vs. Resolved — DEMO DATA)</h3></div>
+          <div className="card-header">
+            <h3 className="card-title">Complaint Trend (Opened vs. Resolved)</h3>
+            <Badge variant="neutral">DEMO DATA</Badge>
+          </div>
           <div className="chart-box">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={CHART_COMPLAINT_TREND}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e5ebf1" />
-                <XAxis dataKey="period" />
-                <YAxis />
-                <Tooltip />
-                <Legend />
-                <Line type="monotone" dataKey="opened" name="Opened" stroke="#14497c" strokeWidth={2} />
-                <Line type="monotone" dataKey="resolved" name="Resolved" stroke="#18794e" strokeWidth={2} />
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                <XAxis dataKey="period" tick={{ fill: '#475569', fontSize: 12 }} axisLine={{ stroke: '#cbd5e1' }} />
+                <YAxis tick={{ fill: '#475569', fontSize: 12 }} axisLine={false} tickLine={false} />
+                <Tooltip contentStyle={TOOLTIP_STYLE} />
+                <Legend wrapperStyle={{ fontSize: 12 }} />
+                <Line type="monotone" dataKey="opened" name="Opened" stroke="#12508a" strokeWidth={2.5} dot={{ r: 3.5 }} activeDot={{ r: 6 }} isAnimationActive />
+                <Line type="monotone" dataKey="resolved" name="Resolved" stroke="#0d9488" strokeWidth={2.5} dot={{ r: 3.5 }} activeDot={{ r: 6 }} isAnimationActive />
               </LineChart>
             </ResponsiveContainer>
           </div>
         </div>
       </div>
 
-      {/* My Pending Work Table (with search) */}
+      {/* My Pending Work */}
       <div className="card">
         <div className="card-header">
-          <h3 className="card-title">My Pending Work ({pendingWorkRows.length} items — DEMO DATA)</h3>
+          <h3 className="card-title">My Pending Work ({pendingWorkRows.length} items)</h3>
           <input
             className="input"
-            placeholder="Filter pending work..."
+            placeholder="Search ref, type, title..."
             value={workSearch}
             onChange={(e) => setWorkSearch(e.target.value)}
-            style={{ maxWidth: 240 }}
+            style={{ maxWidth: 250 }}
           />
         </div>
         <div className="desktop-table-wrap table-wrap">
@@ -319,7 +369,7 @@ export const DashboardPage: React.FC = () => {
               {pendingWorkRows.map((row) => (
                 <tr key={row.id}>
                   <td><strong>{row.id}</strong></td>
-                  <td>{row.type}</td>
+                  <td><Badge variant="info">{row.type}</Badge></td>
                   <td>{row.title}</td>
                   <td>{row.jurisdiction}</td>
                   <td>
@@ -347,7 +397,7 @@ export const DashboardPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Summary Panels: Notifications, Attendance, Uploads, Bank/Assets */}
+      {/* Secondary Panels */}
       <div className="grid-2">
         <div className="card">
           <div className="card-header">
@@ -356,12 +406,12 @@ export const DashboardPage: React.FC = () => {
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {notifications.slice(0, 4).map((n) => (
-              <div key={n.id} style={{ padding: '8px 10px', border: '1px solid var(--border)', borderRadius: 6, background: n.read ? '#fff' : '#f5f9ff' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+              <div key={n.id} style={{ padding: '10px 12px', border: '1px solid var(--border)', borderLeft: `3px solid ${n.severity === 'danger' ? '#b42318' : n.severity === 'warning' ? '#d97706' : '#12508a'}`, borderRadius: 7, background: n.read ? '#fff' : '#f4f8fd' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
                   <strong style={{ fontSize: 13 }}>{n.title}</strong>
                   <Badge variant={n.severity === 'danger' ? 'danger' : n.severity === 'warning' ? 'warning' : 'info'}>{n.module}</Badge>
                 </div>
-                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>{n.message}</div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 3 }}>{n.message}</div>
               </div>
             ))}
           </div>
@@ -381,7 +431,7 @@ export const DashboardPage: React.FC = () => {
               <tbody>
                 {DEMO_ATTENDANCE.map((a) => (
                   <tr key={a.id}>
-                    <td>{a.pacs}</td>
+                    <td><strong>{a.pacs}</strong></td>
                     <td>{a.present === null ? 'Unavailable' : `${a.present} / ${a.absent}`}</td>
                     <td><Badge variant={statusVariant(a.status)}>{a.status}</Badge></td>
                   </tr>
@@ -395,7 +445,7 @@ export const DashboardPage: React.FC = () => {
       <div className="grid-2">
         <div className="card">
           <div className="card-header">
-            <h3 className="card-title">Upload Status (Incl. Duplicates &amp; Corrections)</h3>
+            <h3 className="card-title">Upload Status (Duplicates &amp; Corrections)</h3>
             <button className="btn btn-sm" onClick={() => navigate('/uploads')}>Open Uploads</button>
           </div>
           <div className="table-wrap">
@@ -404,7 +454,7 @@ export const DashboardPage: React.FC = () => {
               <tbody>
                 {uploads.map((u) => (
                   <tr key={u.id}>
-                    <td>{u.ref}</td>
+                    <td><strong>{u.ref}</strong></td>
                     <td>{u.successRows}</td>
                     <td>{u.rejectedRows}</td>
                     <td>{u.duplicateRows}</td>
@@ -442,7 +492,7 @@ export const DashboardPage: React.FC = () => {
                 <thead><tr><th>Complaint</th><th>Officer</th><th>Status</th></tr></thead>
                 <tbody>
                   {solutions.map((s) => (
-                    <tr key={s.id}><td>{s.complaintRef}</td><td>{s.officer}</td><td><Badge variant={statusVariant(s.verificationStatus)}>{s.verificationStatus}</Badge></td></tr>
+                    <tr key={s.id}><td><strong>{s.complaintRef}</strong></td><td>{s.officer}</td><td><Badge variant={statusVariant(s.verificationStatus)}>{s.verificationStatus}</Badge></td></tr>
                   ))}
                 </tbody>
               </table>
@@ -451,11 +501,10 @@ export const DashboardPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Central Admin Audit Activity Snapshot */}
       {roleKey === 'CENTRAL_ADMIN' && (
         <div className="card">
           <div className="card-header">
-            <h3 className="card-title">Recent Audit Activity (Read-Only · DEMO DATA)</h3>
+            <h3 className="card-title">Recent Audit Activity (Read-Only)</h3>
             <button className="btn btn-sm" onClick={() => navigate('/audit-logs')}>All Audit Logs</button>
           </div>
           <div className="table-wrap">
@@ -473,8 +522,9 @@ export const DashboardPage: React.FC = () => {
           </div>
         </div>
       )}
+
       {roleKey !== 'CENTRAL_ADMIN' && pendingSolutions.length > 0 && (
-        <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+        <div style={{ fontSize: 12, color: 'var(--text-soft)' }}>
           Pending solutions in jurisdiction: {pendingSolutions.length} · All metrics above are fictional DEMO DATA.
         </div>
       )}
