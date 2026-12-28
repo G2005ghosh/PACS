@@ -4,7 +4,7 @@ import { ChevronDown, ChevronRight, MapPin, Building2, GitBranch, ScrollText, Sh
 import { useApp } from '../../AppContext';
 import { DEMO_AUDIT_LOGS, DEMO_DEPARTMENTS, DEMO_DISTRICTS, DEMO_SOCIETIES } from '../../data/demoData';
 import {
-  Badge, ChartCard, CHART_TOOLTIP_STYLE, KpiCard, Notice, PageHeader,
+  Badge, ChartCard, CHART_TOOLTIP_STYLE, KpiCard, Modal, Notice, PageHeader,
   PendingTag, statusVariant, THEME_COLORS,
 } from '../../components/UI';
 
@@ -18,9 +18,28 @@ const MATRIX_MODULES = [
 ];
 
 export const SettingsPage: React.FC = () => {
-  const { notify } = useApp();
+  const { notify, session, recordAuditDemo } = useApp();
   const [tab, setTab] = useState<'config' | 'districts' | 'societies' | 'pacs' | 'departments' | 'roles'>('config');
   const [openMod, setOpenMod] = useState<string>('Complaints');
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [configReason, setConfigReason] = useState('');
+
+  const confirmConfigSave = () => {
+    if (!configReason.trim()) return;
+    recordAuditDemo({
+      actor: session?.fullName ?? 'Admin',
+      role: session?.roleKey ?? 'CENTRAL_ADMIN',
+      module: 'Settings',
+      action: 'DEMO_CONFIG_UPDATE',
+      recordRef: 'system_settings',
+      outcome: 'SUCCESS',
+      previousValue: 'demo_baseline',
+      updatedValue: configReason.trim(),
+    });
+    notify('Simulated: System configuration updated & logged (step-up MFA pending UQ-10 in prod).');
+    setConfigReason('');
+    setConfirmOpen(false);
+  };
 
   return (
     <>
@@ -65,7 +84,7 @@ export const SettingsPage: React.FC = () => {
             <div className="form-field"><label className="form-label">Complaint Overdue SLA (days) <PendingTag label="UQ-04" /></label><input className="input" defaultValue="[Pending]" /></div>
             <div className="form-field"><label className="form-label">File Movement SLA (days) <PendingTag label="UQ-04" /></label><input className="input" defaultValue="[Pending]" /></div>
             <div className="form-field full">
-              <button className="btn btn-primary" style={{ alignSelf: 'flex-start' }} onClick={() => notify('Simulated: System settings saved (no backend updated).')}>Save Config (Demo)</button>
+              <button className="btn btn-primary" style={{ alignSelf: 'flex-start' }} onClick={() => setConfirmOpen(true)}>Save Config (Confirm)</button>
             </div>
           </div>
         )}
@@ -111,7 +130,9 @@ export const SettingsPage: React.FC = () => {
 
         {tab === 'roles' && (
           <>
-            <Notice variant="info">Responsive check (`WF-03`): desktop displays table matrix; mobile automatically switches to 44px touch-target accordions.</Notice>
+            <Notice variant="info">
+              <strong>Least Privilege &amp; Self-Escalation Guard:</strong> Ordinary users cannot grant themselves administrative permissions. Responsive check (`WF-03`): desktop displays table matrix; mobile switches to 44px accordions.
+            </Notice>
             <div className="desktop-table-wrap table-wrap" style={{ marginTop: 10 }}>
               <table className="data-table">
                 <thead><tr><th>Module</th><th>Actions</th><th>Central Admin</th><th>District User</th></tr></thead>
@@ -145,6 +166,26 @@ export const SettingsPage: React.FC = () => {
           </>
         )}
       </div>
+
+      <Modal
+        open={confirmOpen}
+        onClose={() => { setConfirmOpen(false); setConfigReason(''); }}
+        title="Confirm Sensitive Configuration Change"
+        footer={
+          <>
+            <button className="btn" onClick={() => { setConfirmOpen(false); setConfigReason(''); }}>Cancel</button>
+            <button className="btn btn-primary" disabled={!configReason.trim()} onClick={confirmConfigSave}>Confirm &amp; Log (Demo)</button>
+          </>
+        }
+      >
+        <Notice variant="warning">
+          Frontend confirmation is UX only — <strong>not</strong> a security control. Production backend enforces server-side RBAC, audit logging, and optional step-up MFA (pending approved policy).
+        </Notice>
+        <div className="form-field">
+          <label className="form-label">Mandatory Change Reason *</label>
+          <textarea className="textarea" value={configReason} onChange={(e) => setConfigReason(e.target.value)} placeholder="Reference approval memo or operational reason..." />
+        </div>
+      </Modal>
     </>
   );
 };

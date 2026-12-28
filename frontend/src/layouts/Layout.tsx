@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Users, Upload, MessageSquareWarning, CheckSquare, Bell,
   BarChart3, CalendarCheck, GitCompareArrows, Landmark, Package, FolderKanban,
   Settings, ScrollText, Menu, ChevronLeft, Shield, SlidersHorizontal, LogIn,
-  LogOut, Eye, ArrowLeft,
+  LogOut, Eye, ArrowLeft, ShieldCheck,
 } from 'lucide-react';
 import { useApp } from '../AppContext';
 import { ROLE_PROFILES } from '../data/demoData';
@@ -115,18 +115,29 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               </NavLink>
             ))}
 
-            {/* Dedicated Role Dashboard Preview menu item — CENTRAL_ADMIN ONLY */}
+            {/* Dedicated Admin Control Center & Role Preview — CENTRAL_ADMIN ONLY */}
             {isCentralAdmin && (
-              <NavLink
-                to="/role-preview"
-                className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
-                onClick={() => setMobileOpen(false)}
-                title="Role Dashboard Preview"
-                style={{ marginTop: 6, borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: 12 }}
-              >
-                <Eye size={17} />
-                <span className="nav-label">Role Dashboard Preview</span>
-              </NavLink>
+              <>
+                <NavLink
+                  to="/admin"
+                  className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                  onClick={() => setMobileOpen(false)}
+                  title="Admin Control Center"
+                  style={{ marginTop: 6, borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: 12 }}
+                >
+                  <ShieldCheck size={17} />
+                  <span className="nav-label">Admin Control Center</span>
+                </NavLink>
+                <NavLink
+                  to="/role-preview"
+                  className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                  onClick={() => setMobileOpen(false)}
+                  title="Role Dashboard Preview"
+                >
+                  <Eye size={17} />
+                  <span className="nav-label">Role Dashboard Preview</span>
+                </NavLink>
+              </>
             )}
           </nav>
 
