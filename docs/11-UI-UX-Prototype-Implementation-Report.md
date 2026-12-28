@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-28  
 **Git Branch:** `feature/review-only-ui-prototype` *(branched from `master` baseline containing `BFMS_Pacs_System.docx` and Docs `00`–`10`)*  
-**Prototype Directory:** `d:\PC\Blogs\pacs\prototype\` *(completely isolated from future production `client/` and `server/` directories)*  
+**Prototype Directory:** `d:\PC\Blogs\pacs\frontend\` *(reorganized from `prototype/`; completely isolated from planned `backend/`)*  
 **Status:** **REVIEW-ONLY PROTOTYPE — NOT APPROVED FOR PRODUCTION DEVELOPMENT**
 
 ---
@@ -73,10 +73,31 @@ Every screen displays **`REVIEW-ONLY PROTOTYPE · DEMO DATA — NOT LIVE GOVERNM
 
 ---
 
-## 5. Reusable UI Component Library (`src/components/`)
+## 5. Folder Structure & Reusable UI Component Library (`frontend/src/`)
 
-- `Layout.tsx`: Persistent demo banner, collapsible sidebar (desktop/tablet), off-canvas drawer (mobile), role preview switcher, scope chip, notification bell badge, toast container.
-- `UI.tsx`: `Badge`, `PendingTag`, `statusVariant`, `KpiCard`, `Notice`, `EmptyState`, `SkeletonBlock`, `Modal`, `PageHeader`.
+```text
+pacs/
+├── frontend/
+│   └── src/
+│       ├── assets/      # Static images, logos & branding (placeholder)
+│       ├── components/  # Reusable UI (`UI.tsx`)
+│       ├── data/        # Fictional demo datasets (`demoData.ts`)
+│       ├── features/    # All 15 SRS module screens
+│       ├── hooks/       # Shared hooks (`useApp.ts`)
+│       ├── layouts/     # App shell (`Layout.tsx`)
+│       ├── pages/       # Thin route wrappers (placeholder for scaling)
+│       ├── services/    # Future API client boundary (no live APIs)
+│       ├── types/       # TypeScript definitions (`index.ts`)
+│       └── utils/       # Pure helpers (placeholder)
+├── backend/             # Architecture README ONLY (zero backend code)
+├── docs/                # SRS, architecture, RBAC, DB, security, audits & reports (00–11)
+├── CLAUDE.md
+├── README.md
+└── .gitignore
+```
+
+- `layouts/Layout.tsx`: Persistent demo banner, collapsible sidebar (desktop/tablet), off-canvas drawer (mobile), role preview switcher, scope chip, notification bell badge, toast container.
+- `components/UI.tsx`: `Badge`, `PendingTag`, `statusVariant`, `KpiCard`, `Notice`, `EmptyState`, `SkeletonBlock`, `Modal`, `PageHeader`.
 
 ---
 
@@ -111,7 +132,8 @@ Every screen displays **`REVIEW-ONLY PROTOTYPE · DEMO DATA — NOT LIVE GOVERNM
 ## 9. How to Run the Prototype Locally
 
 ```powershell
-cd d:\PC\Blogs\pacs\prototype
+cd d:\PC\Blogs\pacs\frontend
+npm install
 npm run dev
 ```
 

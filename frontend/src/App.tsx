@@ -1,7 +1,7 @@
 import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppProvider } from './AppContext';
-import { Layout } from './components/Layout';
+import { Layout } from './layouts/Layout';
 import { ForgotPasswordPage, LoginPage, ProfileSecurityPage, ResetPasswordPage } from './features/auth/AuthPages';
 import { DashboardPage } from './features/dashboard/DashboardPage';
 import { UsersPage } from './features/users/UsersPage';
