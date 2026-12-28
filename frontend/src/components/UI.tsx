@@ -55,7 +55,7 @@ export const KpiCard: React.FC<{
   icon?: React.ReactNode;
   accent?: string;
   progress?: number;
-}> = ({ label, value, meta, icon, accent = '#12508a', progress }) => {
+}> = ({ label, value, meta, icon, accent = '#159B78', progress }) => {
   const numericVal = typeof value === 'number' ? value : null;
   const animated = useCountUp(numericVal);
   const shown = numericVal !== null ? animated : value;

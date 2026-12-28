@@ -7,10 +7,21 @@
 
 ---
 
-## 1. Visual Design Direction Implemented
+## 1. Visual Design Direction & Final Color Palette
 
-- **Color Palette:** Refined enterprise navy sidebar (`#0b2239` → `#102f4d` subtle gradient), clean white/cool-grey surfaces (`#f1f5f9`), modern blue (`#12508a`) and teal (`#0d9488`) accents, subtle teal active left indicator bar (`#2dd4bf`), semantic bordered status badges.
-- **Depth & Hierarchy:** Multi-layer shadows (`--shadow-xs`, `--shadow-sm`, `--shadow-md`, `--shadow-lg`), consistent border radii (`12px` hero/modals, `10px` cards, `7px` controls), `tabular-nums` alignment on KPI metrics.
+**Updated Final Palette (zero violet/purple accents remaining):**
+| Role | Color Name | Hex | Applied To |
+|---|---|---|---|
+| Sidebar & Dark Anchor | **Deep Teal** | `#123B3A` | Sidebar gradient (`#123B3A` → `#0E2F2E`), hero banner base, toast background, modal/drawer backdrop tint, active tabs/pending badges, secondary chart series |
+| Primary Brand Accent | **Emerald Green** | `#159B78` | Primary buttons, active indicators, focus rings, timeline nodes, KPI default accent, primary chart series |
+| Content Surface | **White** | `#FFFFFF` | Cards, tables, forms, modals, top header, tooltips |
+| Application Background | **Soft Mint** | `#F2F7F5` | Main page canvas, unread notification tint, neutral badge fill |
+| Primary Typography | **Dark Slate** | `#263746` | Headings, body text, table cells, chart axis labels |
+| Soft Highlight / Tint | **Pale Green** | `#DCEFE8` | Scope chips, pending/approval badges, active tab bg, info notices, KPI bar tracks, subtle borders & chart gridlines |
+
+- **Semantic Status Colors (Preserved):** Success (`#15803d`), Warning (`#a15c07`), Danger/Error (`#b42318`), Info (`#1d5d8c`).
+- **Removed:** All previous violet/purple (`#6d28d9`, `#f5f3ff`, `#ddd6fe`) and old navy/blue theme accents.
+- **Depth & Hierarchy:** Multi-layer Deep Teal-tinted shadows (`--shadow-xs` to `--shadow-lg`), consistent border radii (`12px` hero/modals, `10px` cards, `7px` controls), `tabular-nums` alignment on KPI metrics.
 - **Avoided:** Excessive gradients, unnecessary 3D effects, flashy loops, cluttered headers.
 
 ---
@@ -70,8 +81,9 @@ Because all 13 modules (`Users`, `Data Upload`, `Complaints`, `Solutions`, `Noti
 
 | Check | Command | Actual Result |
 |---|---|---|
+| Purple/Violet Accent Scan | `Select-String` across `frontend/src/` | **PASS** — 0 violet/purple hex colors remaining |
 | TypeScript Check | `npm --prefix d:\PC\Blogs\pacs\frontend run typecheck` | **PASS** — 0 errors |
-| Production Build | `npm --prefix d:\PC\Blogs\pacs\frontend run build` | **PASS** — 2015 modules transformed in 6.74s (`index-BTcspJEd.css` 20.04 kB / 4.84 kB gzip, `index-BznDYWaM.js` 754.65 kB / 206.04 kB gzip) |
+| Production Build | `npm --prefix d:\PC\Blogs\pacs\frontend run build` | **PASS** — 2015 modules transformed in 7.05s (`index-CcIoqd5O.css` 20.28 kB / 4.92 kB gzip, `index-BjcKSFaP.js` 754.67 kB / 206.06 kB gzip) |
 | Visual Browser Testing | Not executed in this session | **NOT RUN** — run `cd frontend && npm run dev` locally to visually inspect each route, chart, and mobile viewport. |
 
 ---

@@ -23,15 +23,16 @@ import {
   Badge, EmptyState, KpiCard, Notice, PendingTag, SkeletonBlock, statusVariant,
 } from '../../components/UI';
 
-const PIE_COLORS = ['#b42318', '#d97706', '#12508a', '#0d9488'];
+const PIE_COLORS = ['#b42318', '#d97706', '#123B3A', '#159B78'];
 
 const TOOLTIP_STYLE: React.CSSProperties = {
-  background: '#ffffff',
-  border: '1px solid #cbd5e1',
+  background: '#FFFFFF',
+  border: '1px solid #B9CFC7',
   borderRadius: 8,
-  boxShadow: '0 8px 20px rgba(15, 23, 42, 0.12)',
+  boxShadow: '0 8px 20px rgba(18, 59, 58, 0.14)',
   fontSize: 12.5,
   padding: '8px 10px',
+  color: '#263746',
 };
 
 export const DashboardPage: React.FC = () => {
@@ -152,8 +153,8 @@ export const DashboardPage: React.FC = () => {
           <strong>e-Course Module Placeholder</strong> <PendingTag label="PENDING APPROVAL — UQ-02" /> — The SRS lists e-Course users in §2.1/§2.2 without functional requirements in §3 or §6. No unapproved course logic has been invented.
         </Notice>
         <div className="kpi-grid cols-3">
-          <KpiCard label="Assigned Courses" value="—" meta="Pending UQ-02 module spec" icon={<BookOpen size={18} />} accent="#12508a" />
-          <KpiCard label="Completed Courses" value="—" meta="Pending UQ-02 module spec" icon={<BookOpen size={18} />} accent="#0d9488" />
+          <KpiCard label="Assigned Courses" value="—" meta="Pending UQ-02 module spec" icon={<BookOpen size={18} />} accent="#123B3A" />
+          <KpiCard label="Completed Courses" value="—" meta="Pending UQ-02 module spec" icon={<BookOpen size={18} />} accent="#159B78" />
           <KpiCard label="Unread Notifications" value={notifications.filter((n) => !n.read).length} meta="Demo in-app alerts" icon={<ShieldAlert size={18} />} accent="#d97706" />
         </div>
         <div className="card">
@@ -175,8 +176,8 @@ export const DashboardPage: React.FC = () => {
           Showing demo custom permission bundle: <strong>Assets &amp; File Movement only</strong>. Complaints, Banking, Uploads, Attendance, Users &amp; Settings are hidden.
         </Notice>
         <div className="kpi-grid cols-3">
-          <KpiCard label="Assigned Assets" value={assets.length} meta="Demo custom scope" icon={<Package size={18} />} accent="#0d9488" />
-          <KpiCard label="Pending Files" value={pendingFiles.length} meta={`${overdueFiles.length} overdue`} icon={<FolderKanban size={18} />} accent="#12508a" />
+          <KpiCard label="Assigned Assets" value={assets.length} meta="Demo custom scope" icon={<Package size={18} />} accent="#159B78" />
+          <KpiCard label="Pending Files" value={pendingFiles.length} meta={`${overdueFiles.length} overdue`} icon={<FolderKanban size={18} />} accent="#123B3A" />
           <KpiCard label="Unread Notifications" value={notifications.filter((n) => !n.read).length} meta="Self-scoped alerts" icon={<ShieldAlert size={18} />} accent="#d97706" />
         </div>
         <div className="grid-2">
@@ -239,18 +240,18 @@ export const DashboardPage: React.FC = () => {
       {/* KPI Cards */}
       <div className={`kpi-grid ${roleKey === 'CENTRAL_ADMIN' ? 'cols-5' : ''}`}>
         {(roleKey === 'CENTRAL_ADMIN' || roleKey === 'CEO_DRC') && (
-          <KpiCard label="Total Societies" value={DEMO_SOCIETIES.length} meta={`${DEMO_DISTRICTS.length} districts (demo)`} icon={<Building2 size={18} />} accent="#12508a" />
+          <KpiCard label="Total Societies" value={DEMO_SOCIETIES.length} meta={`${DEMO_DISTRICTS.length} districts (demo)`} icon={<Building2 size={18} />} accent="#123B3A" />
         )}
-        <KpiCard label="Registered PACS" value={roleKey === 'PACS_USER' ? 1 : 4} meta={roleKey === 'PACS_USER' ? 'Own PACS only' : 'Demo dataset'} icon={<Building2 size={18} />} accent="#0d9488" />
+        <KpiCard label="Registered PACS" value={roleKey === 'PACS_USER' ? 1 : 4} meta={roleKey === 'PACS_USER' ? 'Own PACS only' : 'Demo dataset'} icon={<Building2 size={18} />} accent="#159B78" />
         {(roleKey === 'CENTRAL_ADMIN' || roleKey === 'SOCIETY_ADMIN') && (
-          <KpiCard label="Active Users" value={6} meta="1 locked (demo)" icon={<Users size={18} />} accent="#12508a" progress={(6 / 7) * 100} />
+          <KpiCard label="Active Users" value={6} meta="1 locked (demo)" icon={<Users size={18} />} accent="#123B3A" progress={(6 / 7) * 100} />
         )}
         <KpiCard
           label="Data Uploads"
           value={uploads.length}
           meta={`${rejectedUploads} rejected · ${duplicateUploads} dup`}
           icon={<Upload size={18} />}
-          accent="#0d9488"
+          accent="#159B78"
           progress={uploads.length ? (completedUploads / uploads.length) * 100 : undefined}
         />
         <KpiCard
@@ -276,8 +277,8 @@ export const DashboardPage: React.FC = () => {
           accent="#b42318"
           progress={pacsBank.length ? (matchedBank.length / pacsBank.length) * 100 : undefined}
         />
-        <KpiCard label="Assets" value={assets.length} meta={`${assets.filter((a) => a.status === 'DAMAGED').length} damaged`} icon={<Package size={18} />} accent="#12508a" />
-        <KpiCard label="File Movement" value={pendingFiles.length} meta={`${overdueFiles.length} overdue`} icon={<FolderKanban size={18} />} accent="#0d9488" />
+        <KpiCard label="Assets" value={assets.length} meta={`${assets.filter((a) => a.status === 'DAMAGED').length} damaged`} icon={<Package size={18} />} accent="#123B3A" />
+        <KpiCard label="File Movement" value={pendingFiles.length} meta={`${overdueFiles.length} overdue`} icon={<FolderKanban size={18} />} accent="#159B78" />
       </div>
 
       {/* Charts */}
@@ -295,12 +296,12 @@ export const DashboardPage: React.FC = () => {
             <ResponsiveContainer width="100%" height="100%">
               {roleKey === 'CENTRAL_ADMIN' || roleKey === 'CEO_DRC' ? (
                 <BarChart data={CHART_DISTRICT_DATA} barGap={6}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                  <XAxis dataKey="district" tick={{ fill: '#475569', fontSize: 12 }} axisLine={{ stroke: '#cbd5e1' }} />
-                  <YAxis tick={{ fill: '#475569', fontSize: 12 }} axisLine={false} tickLine={false} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="#DCEFE8" vertical={false} />
+                  <XAxis dataKey="district" tick={{ fill: '#263746', fontSize: 12 }} axisLine={{ stroke: '#B9CFC7' }} />
+                  <YAxis tick={{ fill: '#465B6B', fontSize: 12 }} axisLine={false} tickLine={false} />
                   <Tooltip contentStyle={TOOLTIP_STYLE} />
                   <Legend wrapperStyle={{ fontSize: 12 }} />
-                  <Bar dataKey="resolved" name="Resolved" fill="#0d9488" radius={[5, 5, 0, 0]} isAnimationActive />
+                  <Bar dataKey="resolved" name="Resolved" fill="#159B78" radius={[5, 5, 0, 0]} isAnimationActive />
                   <Bar dataKey="pending" name="Pending" fill="#d97706" radius={[5, 5, 0, 0]} isAnimationActive />
                   <Bar dataKey="mismatches" name="Bank Mismatch" fill="#b42318" radius={[5, 5, 0, 0]} isAnimationActive />
                 </BarChart>
@@ -335,13 +336,13 @@ export const DashboardPage: React.FC = () => {
           <div className="chart-box">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={CHART_COMPLAINT_TREND}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                <XAxis dataKey="period" tick={{ fill: '#475569', fontSize: 12 }} axisLine={{ stroke: '#cbd5e1' }} />
-                <YAxis tick={{ fill: '#475569', fontSize: 12 }} axisLine={false} tickLine={false} />
+                <CartesianGrid strokeDasharray="3 3" stroke="#DCEFE8" vertical={false} />
+                <XAxis dataKey="period" tick={{ fill: '#263746', fontSize: 12 }} axisLine={{ stroke: '#B9CFC7' }} />
+                <YAxis tick={{ fill: '#465B6B', fontSize: 12 }} axisLine={false} tickLine={false} />
                 <Tooltip contentStyle={TOOLTIP_STYLE} />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
-                <Line type="monotone" dataKey="opened" name="Opened" stroke="#12508a" strokeWidth={2.5} dot={{ r: 3.5 }} activeDot={{ r: 6 }} isAnimationActive />
-                <Line type="monotone" dataKey="resolved" name="Resolved" stroke="#0d9488" strokeWidth={2.5} dot={{ r: 3.5 }} activeDot={{ r: 6 }} isAnimationActive />
+                <Line type="monotone" dataKey="opened" name="Opened" stroke="#123B3A" strokeWidth={2.5} dot={{ r: 3.5 }} activeDot={{ r: 6 }} isAnimationActive />
+                <Line type="monotone" dataKey="resolved" name="Resolved" stroke="#159B78" strokeWidth={2.5} dot={{ r: 3.5 }} activeDot={{ r: 6 }} isAnimationActive />
               </LineChart>
             </ResponsiveContainer>
           </div>
@@ -406,7 +407,7 @@ export const DashboardPage: React.FC = () => {
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {notifications.slice(0, 4).map((n) => (
-              <div key={n.id} style={{ padding: '10px 12px', border: '1px solid var(--border)', borderLeft: `3px solid ${n.severity === 'danger' ? '#b42318' : n.severity === 'warning' ? '#d97706' : '#12508a'}`, borderRadius: 7, background: n.read ? '#fff' : '#f4f8fd' }}>
+              <div key={n.id} style={{ padding: '10px 12px', border: '1px solid var(--border)', borderLeft: `3px solid ${n.severity === 'danger' ? '#b42318' : n.severity === 'warning' ? '#d97706' : '#159B78'}`, borderRadius: 7, background: n.read ? '#FFFFFF' : '#F2F7F5' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
                   <strong style={{ fontSize: 13 }}>{n.title}</strong>
                   <Badge variant={n.severity === 'danger' ? 'danger' : n.severity === 'warning' ? 'warning' : 'info'}>{n.module}</Badge>

@@ -42,7 +42,7 @@ export const NotificationsPage: React.FC = () => {
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {items.map((n) => (
-              <div key={n.id} style={{ padding: 12, border: '1px solid var(--border)', borderRadius: 6, background: n.read ? '#fff' : '#f4f9ff', display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+              <div key={n.id} style={{ padding: 12, border: '1px solid var(--border)', borderRadius: 6, background: n.read ? '#FFFFFF' : '#F2F7F5', display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
                 <div>
                   <div style={{ fontWeight: 600 }}>{n.title} <Badge variant={statusVariant(n.severity === 'danger' ? 'FAILED' : n.severity === 'warning' ? 'PENDING' : 'MEDIUM')}>{n.module}</Badge></div>
                   <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 2 }}>{n.message}</div>
