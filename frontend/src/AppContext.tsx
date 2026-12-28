@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useMemo, useState } from 'react';
 import {
   DEMO_ASSETS,
+  DEMO_AUDIT_LOGS,
   DEMO_COMPLAINTS,
   DEMO_FILES,
   DEMO_LOAN_TYPES,
@@ -19,6 +20,7 @@ import {
 } from './data/demoAuth';
 import {
   DemoAsset,
+  DemoAuditLog,
   DemoComplaint,
   DemoFileRecord,
   DemoLoanType,
@@ -50,12 +52,16 @@ function loadStoredSession(): DemoAuthSession | null {
 
 interface AppContextValue {
   session: DemoAuthSession | null;
-  loginDemo: (loginId: string, password: string) => DemoAuthResult;
+  isCentralAdmin: boolean;
+  loginDemo: (loginId: string, password: string, selectedRole: Exclude<RoleKey, 'OPERATOR_PREVIEW'>) => DemoAuthResult;
   logoutDemo: (notifyMsg?: string) => void;
   expireSessionDemo: () => void;
+  recordAuditDemo: (entry: Omit<DemoAuditLog, 'id' | 'at'>) => void;
+  auditLogs: DemoAuditLog[];
   roleKey: RoleKey;
-  setRoleKey: (k: RoleKey) => void;
+  setPreviewRole: (k: RoleKey) => void;
   role: RoleProfile;
+  isPreviewingOtherRole: boolean;
   hasPerm: (perm: string) => boolean;
   users: DemoUser[];
   setUsers: React.Dispatch<React.SetStateAction<DemoUser[]>>;
@@ -84,7 +90,8 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [session, setSession] = useState<DemoAuthSession | null>(() => loadStoredSession());
-  const [roleKey, setRoleKey] = useState<RoleKey>(() => loadStoredSession()?.roleKey ?? 'CENTRAL_ADMIN');
+  const [roleKey, setRoleKeyState] = useState<RoleKey>(() => loadStoredSession()?.roleKey ?? 'CENTRAL_ADMIN');
+  const [auditLogs, setAuditLogs] = useState<DemoAuditLog[]>(DEMO_AUDIT_LOGS);
   const [users, setUsers] = useState<DemoUser[]>(DEMO_USERS);
   const [uploads, setUploads] = useState<DemoUpload[]>(DEMO_UPLOADS);
   const [complaints, setComplaints] = useState<DemoComplaint[]>(DEMO_COMPLAINTS);
@@ -96,7 +103,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [files, setFiles] = useState<DemoFileRecord[]>(DEMO_FILES);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
-  const role = ROLE_PROFILES[roleKey];
+  const isCentralAdmin = session?.roleKey === 'CENTRAL_ADMIN';
+  const effectiveRoleKey: RoleKey = isCentralAdmin ? roleKey : (session?.roleKey ?? 'PACS_USER');
+  const role = ROLE_PROFILES[effectiveRoleKey];
+  const isPreviewingOtherRole = isCentralAdmin && effectiveRoleKey !== 'CENTRAL_ADMIN';
   const hasPerm = (perm: string) => role.permissions.includes(perm);
   const unreadCount = useMemo(() => notifications.filter((n) => !n.read).length, [notifications]);
 
@@ -108,23 +118,87 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }, 3800);
   };
 
-  const loginDemo = (loginId: string, password: string): DemoAuthResult => {
-    const res = authenticateDemoUser(loginId, password);
+  const recordAuditDemo = (entry: Omit<DemoAuditLog, 'id' | 'at'>) => {
+    const at = new Date().toISOString().replace('T', ' ').slice(0, 19);
+    setAuditLogs((prev) => [{ id: `au-${Date.now()}-${Math.random()}`, at, ...entry }, ...prev]);
+  };
+
+  const setPreviewRole = (next: RoleKey) => {
+    // Only CENTRAL_ADMIN accounts may enter dashboard preview mode.
+    if (!isCentralAdmin) return;
+    setRoleKeyState(next);
+    recordAuditDemo({
+      actor: session.fullName,
+      role: session.roleKey,
+      module: 'Role Preview',
+      action: next === 'CENTRAL_ADMIN' ? 'PREVIEW_EXIT' : 'PREVIEW_ENTER',
+      recordRef: next,
+      outcome: 'SUCCESS',
+      previousValue: effectiveRoleKey,
+      updatedValue: `${next} (read-only UI preview)`,
+    });
+  };
+
+  const loginDemo = (
+    loginId: string,
+    password: string,
+    selectedRole: Exclude<RoleKey, 'OPERATOR_PREVIEW'>,
+  ): DemoAuthResult => {
+    const res = authenticateDemoUser(loginId, password, selectedRole);
     if (res.ok) {
       setSession(res.session);
-      setRoleKey(res.session.roleKey);
+      setRoleKeyState(res.session.roleKey);
       try {
         sessionStorage.setItem(DEMO_SESSION_KEY, JSON.stringify(res.session));
       } catch {
         // ignore storage restrictions
       }
+      recordAuditDemo({
+        actor: res.session.fullName,
+        role: res.session.roleKey,
+        module: 'Auth',
+        action: 'DEMO_LOGIN_SUCCESS',
+        recordRef: res.session.loginId,
+        outcome: 'SUCCESS',
+        previousValue: 'signed_out',
+        updatedValue: `role=${res.session.roleKey}`,
+      });
       notify(`Signed in as ${res.session.fullName} (prototype demo session only).`);
+    } else {
+      recordAuditDemo({
+        actor: loginId.trim() || 'anonymous',
+        role: selectedRole,
+        module: 'Auth',
+        action:
+          res.code === 'ROLE_MISMATCH'
+            ? 'DEMO_ROLE_MISMATCH'
+            : res.code === 'ACCOUNT_INACTIVE'
+              ? 'DEMO_ACCOUNT_INACTIVE'
+              : 'DEMO_LOGIN_FAILED',
+        recordRef: loginId.trim() || 'empty',
+        outcome: res.code === 'TEMP_FAILURE' ? 'FAILED' : 'DENIED',
+        previousValue: 'signed_out',
+        updatedValue: res.code,
+      });
     }
     return res;
   };
 
   const logoutDemo = (notifyMsg?: string) => {
+    if (session) {
+      recordAuditDemo({
+        actor: session.fullName,
+        role: session.roleKey,
+        module: 'Auth',
+        action: 'DEMO_LOGOUT',
+        recordRef: session.loginId,
+        outcome: 'SUCCESS',
+        previousValue: 'active_session',
+        updatedValue: 'signed_out',
+      });
+    }
     setSession(null);
+    setRoleKeyState('CENTRAL_ADMIN');
     try {
       sessionStorage.removeItem(DEMO_SESSION_KEY);
     } catch {
@@ -134,14 +208,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const expireSessionDemo = () => {
-    logoutDemo('Demo session expired due to simulated inactivity timeout.');
+    if (session) {
+      recordAuditDemo({
+        actor: session.fullName,
+        role: session.roleKey,
+        module: 'Auth',
+        action: 'DEMO_SESSION_EXPIRED',
+        recordRef: session.loginId,
+        outcome: 'SUCCESS',
+        previousValue: 'active_session',
+        updatedValue: 'expired',
+      });
+    }
+    setSession(null);
+    setRoleKeyState('CENTRAL_ADMIN');
+    try {
+      sessionStorage.removeItem(DEMO_SESSION_KEY);
+    } catch {
+      // ignore
+    }
+    notify('Demo session expired due to simulated inactivity timeout.');
   };
 
   return (
     <AppContext.Provider
       value={{
-        session, loginDemo, logoutDemo, expireSessionDemo,
-        roleKey, setRoleKey, role, hasPerm,
+        session, isCentralAdmin, loginDemo, logoutDemo, expireSessionDemo,
+        recordAuditDemo, auditLogs,
+        roleKey: effectiveRoleKey, setPreviewRole, role, isPreviewingOtherRole, hasPerm,
         users, setUsers, uploads, setUploads, complaints, setComplaints,
         solutions, setSolutions, notifications, setNotifications, unreadCount,
         pacsBank, setPacsBank, loanTypes, setLoanTypes, assets, setAssets, files, setFiles,

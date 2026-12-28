@@ -25,7 +25,7 @@
 ## 2. Dashboard 1 — Central / System Administrator (`UI-DSH-01`)
 **Data Scope:** `{}` (Global — All Districts, Societies, PACS, Users)
 
-- **Sidebar Menu (Full SRS §7):** Dashboard · User Management · Data Upload & Management · Complaint Management · Solution Management · Notifications · Reports & Analytics · Daily Attendance Reporting · PACS & Bank Status · Loan Type & Bank Accounts · Asset Inventory & Tracking · File Movement Monitoring · Settings & Administration (incl. Masters, Roles/Permissions, Notification Rules, Audit Logs).
+- **Sidebar Menu (Full SRS §7):** Dashboard · User Management · Data Upload & Management · Complaint Management · Solution Management · Notifications · Reports & Analytics · Daily Attendance Reporting · PACS & Bank Status · Loan Type & Bank Accounts · Asset Inventory & Tracking · File Movement Monitoring · Settings & Administration (incl. Masters, Roles/Permissions, Notification Rules, Audit Logs) · **Role Dashboard Preview `[PROPOSED UX — CENTRAL_ADMIN ONLY]`** *(read-only layout inspection of all 7 SRS dashboards; does not impersonate real users or bypass authorization)*.
 - **KPI Cards (All 9 SRS §3.5 Indicators):**
   1. Total Societies (Active / Inactive)
   2. Total PACS (Active / Inactive)

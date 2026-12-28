@@ -1,72 +1,85 @@
-# BFMS PACS — Login & Role-Based Authentication Prototype Report
+# BFMS PACS — Role-Selection Login & Central Admin Preview Report
 
 **Date:** 2026-12-28  
 **Git Branch:** `feature/review-only-ui-prototype`  
-**Scope:** `d:\PC\Blogs\pacs\frontend\` (review-only prototype — **NO backend APIs, NO MongoDB Atlas, NO real password storage, NO Email/SMS, NO Razorpay**)  
-**Production Auth Status:** **NOT IMPLEMENTED — Prototype Demonstration Only**
+**Scope:** `d:\PC\Blogs\pacs\frontend\` (review-only prototype — **NO backend APIs, NO MongoDB Atlas, NO real authentication, NO Email/SMS, NO Razorpay**)  
+**Status:** **PROPOSED UX CHANGE — PENDING STAKEHOLDER APPROVAL**
 
 ---
 
-## 1. Login Design Summary
+## 1. Proposed UX Change Disclosure (SRS Preservation)
 
-Built inside the existing **Deep Teal (`#123B3A`) · Emerald Green (`#159B78`) · White (`#FFFFFF`) · Soft Mint (`#F2F7F5`) · Dark Slate (`#263746`) · Pale Green (`#DCEFE8`)** design language:
-- **Split-Panel Enterprise Layout** (`AuthPages.tsx`, `styles.css`):
-  - **Left panel:** Deep Teal → Emerald branding panel with `BP` emblem, welcome heading, role/jurisdiction isolation highlights, and browser compatibility note.
-  - **Right panel:** Single **common login form** with **NO role-selection dropdown**, `Unique Login ID`, `Password` with show/hide toggle, provisional `Remember device [PROVISIONAL]` checkbox, loading spinner state, **Forgot Password** link, and a **collapsible Prototype Demo Accounts reference panel** (autofill helper for reviewers — never exposes developer role switcher on the login screen).
-- **Responsive:** Two-column split on desktop; single-column stacked card on tablet/mobile (`<=860px`).
-- **System States Supported:** Invalid credentials, Inactive/Unavailable account, Session expired (`?reason=expired`), Signed out (`?reason=logout`), Temporary login failure (`error.demo`), and Unauthorized route access (`403 Forbidden`).
+> [!IMPORTANT]
+> The original SRS (`BFMS_Pacs_System.docx`) specifies that roles are **assigned to user accounts** and does **not** explicitly mandate user-selected roles at login.  
+> The **Role Selection dropdown** on `/login` and the **`Role Dashboard Preview`** menu for `CENTRAL_ADMIN` are documented as **proposed UX changes** requiring stakeholder approval (updated in [02-RBAC-and-Authentication-Architecture.md](file:///d:/PC/Blogs/pacs/docs/02-RBAC-and-Authentication-Architecture.md), [03-Dashboard-Designs.md](file:///d:/PC/Blogs/pacs/docs/03-Dashboard-Designs.md), and [11-UI-UX-Prototype-Implementation-Report.md](file:///d:/PC/Blogs/pacs/docs/11-UI-UX-Prototype-Implementation-Report.md)). The original SRS is **not** silently amended.
 
 ---
 
-## 2. Seven Demonstration Accounts (Fictional Prototype Fixtures Only)
+## 2. Role-Aware Demo Authentication (`demoAuth.ts`)
 
-Defined in [frontend/src/data/demoAuth.ts](file:///d:/PC/Blogs/pacs/frontend/src/data/demoAuth.ts). **Do NOT use real passwords or treat these as production credentials.**
+All **three inputs** (`Login ID` + `Password` + `Selected Role`) must match the exact same demo account record:
+- Correct credentials + matching assigned role + `ACTIVE` → **Success** (redirects to assigned dashboard).
+- Missing Login ID, Password, or Role → **Validation error**.
+- Wrong password or unknown ID → **Rejected** (`INVALID_CREDENTIALS`).
+- Wrong selected role → **Rejected** (`ROLE_MISMATCH` — selected role **never** independently grants permissions).
+- Inactive account (`inactive.demo`) → **Rejected** (`ACCOUNT_INACTIVE`).
+- Simulated failure (`error.demo`) → **Rejected** (`TEMP_FAILURE`).
 
-| Login ID | Demo Passcode | Assigned Role Key | Scope Badge | Expected Dashboard |
-|---|---|---|---|---|
-| `admin.demo` | `Demo@Admin1` | `CENTRAL_ADMIN` | Global Scope · All Districts | Central Administrator Dashboard |
-| `sa.northvalley` | `Demo@Society1` | `SOCIETY_ADMIN` | Society · North Valley Coop | Society Administrator Dashboard |
-| `ceo.demo` | `Demo@Ceo1` | `CEO_DRC` | Jurisdiction `[PENDING UQ-01]` | CEO / DRC Dashboard |
-| `du.eastport` | `Demo@District1` | `DISTRICT_USER` | District · Eastport (DEMO) | District Dashboard |
-| `pacs.101` | `Demo@Pacs1` | `PACS_USER` | PACS · Greenfield PACS-101 | PACS Dashboard |
-| `ecourse.01` | `Demo@Course1` | `ECOURSE_USER` | Courses Only · No PACS Access | e-Course Dashboard |
-| `asset.clerk` | `Demo@Other1` | `OTHER_USER` | Custom · Assets & Files Only | Other Authorized User Dashboard |
-| `inactive.demo` | `Demo@Inactive1` | *(Inactive Fixture)* | Deactivated Account | Blocked w/ Account Unavailable message |
-| `error.demo` | *(any)* | *(Error Fixture)* | Simulated Failure | Blocked w/ Temporary Login Failure message |
+### Seven Fictional Demonstration Accounts (Prototype Only)
+| Login ID | Demo Passcode | Assigned Role | Scope |
+|---|---|---|---|
+| `admin.demo` | `Demo@Admin1` | `CENTRAL_ADMIN` | Global Scope · All Districts |
+| `sa.northvalley` | `Demo@Society1` | `SOCIETY_ADMIN` | Society · North Valley Coop |
+| `ceo.demo` | `Demo@Ceo1` | `CEO_DRC` | Jurisdiction `[PENDING UQ-01]` |
+| `du.eastport` | `Demo@District1` | `DISTRICT_USER` | District · Eastport (DEMO) |
+| `pacs.101` | `Demo@Pacs1` | `PACS_USER` | PACS · Greenfield PACS-101 |
+| `ecourse.01` | `Demo@Course1` | `ECOURSE_USER` | Courses Only · No PACS Access |
+| `asset.clerk` | `Demo@Other1` | `OTHER_USER` | Custom · Assets & Files Only |
+| `inactive.demo` | `Demo@Inactive1` | *(Inactive Fixture)* | Account Unavailable test |
 
-*(Note: "Operator" remains strictly a provisional preview label inside the authenticated Prototype Tools menu — NOT a permanent SRS role.)*
-
----
-
-## 3. Role-to-Dashboard Routing & Route Protection
-
-Implemented in [frontend/src/App.tsx](file:///d:/PC/Blogs/pacs/frontend/src/App.tsx) and [frontend/src/AppContext.tsx](file:///d:/PC/Blogs/pacs/frontend/src/AppContext.tsx):
-- **Role Resolution:** `loginDemo()` reads the user's `roleKey` exclusively from the matched demo fixture. URL query parameters (e.g., `?role=CENTRAL_ADMIN`) are **never** trusted to grant access.
-- **Unauthenticated Guard:** `<ProtectedShell>` redirects direct navigation to `/dashboard` or any module route straight to `/login` when no demo session exists. Root `/` routes to `/dashboard` when signed in or `/login` when signed out.
-- **Role-Scoped Route Guard:** Navigating manually to a module outside the authenticated role's `allowedNav` (e.g., `ECOURSE_USER` visiting `/complaints`, `PACS_USER` visiting `/audit-logs`) renders `403 Forbidden` (`ForbiddenPage`).
-- **Session Persistence & Logout:** Stored only in browser `sessionStorage` (`bfms_pacs_demo_session`) for prototype tab continuity. Header **Sign Out** button and **Profile & Session Security** page (`Sign Out` + `Simulate Session Expired`) clear the session immediately and redirect to `/login`.
+*(Operator remains strictly a provisional preview layout inside Central Admin's Role Dashboard Preview — NOT a permanent SRS role.)*
 
 ---
 
-## 4. Forgot Password & Recovery Flow (`UI-AUTH-02`–`03`)
+## 3. Central Administrator Preview Privilege vs. Other Roles
 
-- **Step 1 (Request):** Login ID / email input returning a **generic anti-enumeration confirmation** (*"If a matching account exists..."*).
-- **Step 2 (Verify):** Simulated 4–6 digit recovery code entry (zero email/SMS sent).
-- **Step 3 (Reset):** Password policy checklist (min 10 chars, mixed case/digit/symbol, confirmation match, reminder of last-5 reuse rule enforced server-side in production).
+- **`CENTRAL_ADMIN` Only:**
+  - Dedicated sidebar link **`Role Dashboard Preview`** (`/role-preview`) renders all 7 SRS dashboard cards + provisional Operator note.
+  - Clicking a role switches the UI into **Read-Only Preview Mode** (top banner shows `PREVIEW MODE` + `Exit Preview → Central Admin` button). Underlying `session.roleKey` remains `CENTRAL_ADMIN`; does **not** impersonate real users or bypass production authorization.
+  - Collapsible `Preview Tools` popover in header allows quick layout switching.
+- **All Other 6 Roles (`SOCIETY_ADMIN`, `CEO_DRC`, `DISTRICT_USER`, `PACS_USER`, `ECOURSE_USER`, `OTHER_USER`):**
+  - `Role Dashboard Preview` menu item is **hidden**.
+  - Dev role switcher dropdown inside header tools is **hidden**.
+  - Direct navigation to `/role-preview` or unauthorized module routes renders **`403 Forbidden`** and appends a local `DEMO_UNAUTHORIZED_ROUTE` event to Audit Logs.
+  - URL query params (e.g., `?role=CENTRAL_ADMIN`) are ignored.
 
 ---
 
-## 5. Security Limitations of This Prototype
+## 4. Local Demo Audit & Session Events
 
-> [!CAUTION]
-> **Client-side fixture authentication is NOT secure and is strictly for UI/UX review.**  
-> Production authentication (when formally approved) **must** implement the architecture in [06-Security-Architecture.md](file:///d:/PC/Blogs/pacs/docs/06-Security-Architecture.md):
-> - Server-side **Argon2id** hashing + `passwordHistory` (last 5).
-> - Rotating opaque **HttpOnly, Secure, SameSite=Strict** refresh tokens + short-lived in-memory JWT + `tokenVersion` revocation.
-> - **Double-submit CSRF** (`GET /api/v1/auth/csrf`).
-> - Dual-key `(loginId, IP)` rate limiting & brute-force protection.
-> - Backend dual-layer RBAC + organizational data-scope injection.
-> - Immutable `audit_logs` via custom MongoDB Atlas append-only DB role.
+Recorded in-memory via `recordAuditDemo()` and viewable on **Audit Logs (`/audit-logs`)**:
+- `DEMO_LOGIN_SUCCESS`
+- `DEMO_LOGIN_FAILED`
+- `DEMO_ROLE_MISMATCH`
+- `DEMO_ACCOUNT_INACTIVE`
+- `DEMO_LOGOUT`
+- `DEMO_SESSION_EXPIRED`
+- `DEMO_UNAUTHORIZED_ROUTE`
+- `PREVIEW_ENTER` / `PREVIEW_EXIT`
+
+*(All events are strictly local in-memory prototype records — never persisted to a database.)*
+
+---
+
+## 5. Prototype vs. Future Production Authentication
+
+| Aspect | This Prototype (Review-Only) | Target Production Backend (`06-Security-Architecture.md`) |
+|---|---|---|
+| Credential verification | Local fixture match (`demoAuth.ts`) | Server-side **Argon2id** hash verification |
+| Session storage | `sessionStorage` demo object | Rotating opaque **HttpOnly, Secure, SameSite=Strict** refresh token + short-lived JWT + `tokenVersion` |
+| Role enforcement | React `<ProtectedShell>` UX guard | Mandatory Express middleware `authenticate → checkTokenVersion → requirePermission → applyDataScope` |
+| CSRF & Abuse protection | Not active in local UI | Double-submit CSRF (`GET /auth/csrf`) + `(loginId, IP)` rate limiting |
+| Audit trail | In-memory React array | Immutable append-only `audit_logs` via custom MongoDB Atlas DB role |
 
 ---
 
@@ -75,19 +88,7 @@ Implemented in [frontend/src/App.tsx](file:///d:/PC/Blogs/pacs/frontend/src/App.
 | Check | Command | Actual Result |
 |---|---|---|
 | TypeScript Check | `npm --prefix d:\PC\Blogs\pacs\frontend run typecheck` | **PASS** — 0 errors |
-| Production Build | `npm --prefix d:\PC\Blogs\pacs\frontend run build` | **PASS** — 2016 modules transformed in 6.80s (`index-CnRvWmNx.css` 22.25 kB / 5.29 kB gzip, `index-CuCi4_as.js` 811.83 kB / 218.42 kB gzip) |
-| Node Direct TS Fixture Test | `node --experimental-strip-types ...` | **NOT COMPLETED** — Node ESM rejected directory import `'../types'` (Vite/TS resolve it normally) |
-| Interactive Browser E2E Test (all 7 logins, wrong pw, inactive, logout, session expired, mobile view) | Not executed in this session | **NOT RUN** — test interactively via `cd frontend && npm run dev` |
+| Production Build | `npm --prefix d:\PC\Blogs\pacs\frontend run build` | **PASS** — 2017 modules transformed in 6.83s (`index-CnRvWmNx.css` 22.25 kB / 5.29 kB gzip, `index-CD0grEsX.js` 819.14 kB / 220.30 kB gzip) |
+| Interactive Browser Walkthrough (all 7 logins, wrong role, wrong password, inactive, `/role-preview` 403 for non-CA, logout, expired session) | Not executed in this session | **NOT RUN** — test locally via `cd frontend && npm run dev` |
 
----
-
-## 7. Remaining Dependencies Before Backend Authentication Coding
-
-- **`ADR-01` (`UQ-03`)**: MongoDB Atlas vs. relational database approval.
-- **`ADR-02` (`UQ-12`)**: Atlas production tier, retention, RPO/RTO.
-- **`UQ-01`**: Final CEO/DRC jurisdiction scope & Audit Log visibility.
-- **`UQ-09`**: Approved Email/SMS providers for password recovery.
-- **`UQ-10`**: Bank account unmasking permissions & MFA policy.
-- **Bucket 2 Pre-Coding Specs:** `SEC-05`, `06`, `08`, `09`, `10`, `DB-04`–`06`, `API-03`, `04`, `DEV-01`–`03`.
-
-**Status:** **STOPPED before backend authentication implementation — awaiting review and formal approval.**
+**Status:** **STOPPED before backend authentication coding — awaiting review and formal approval.**

@@ -1,10 +1,11 @@
-import React from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import React, { useEffect } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AppProvider, useApp } from './AppContext';
 import { Layout } from './layouts/Layout';
 import { NavKey } from './types';
 import { ForgotPasswordPage, LoginPage, ProfileSecurityPage, ResetPasswordPage } from './features/auth/AuthPages';
 import { DashboardPage } from './features/dashboard/DashboardPage';
+import { RolePreviewPage } from './features/dashboard/RolePreviewPage';
 import { UsersPage } from './features/users/UsersPage';
 import { UploadsPage } from './features/uploads/UploadsPage';
 import { ComplaintsPage } from './features/complaints/ComplaintsPage';
@@ -21,23 +22,51 @@ import {
   ConflictScanPage, ForbiddenPage, NotFoundPage, ServerErrorPage, SessionExpiredPage,
 } from './features/system/SystemStatePages';
 
+const DeniedTracker: React.FC<{ target: string }> = ({ target }) => {
+  const { session, recordAuditDemo } = useApp();
+  useEffect(() => {
+    if (session) {
+      recordAuditDemo({
+        actor: session.fullName,
+        role: session.roleKey,
+        module: 'Route Guard',
+        action: 'DEMO_UNAUTHORIZED_ROUTE',
+        recordRef: target,
+        outcome: 'DENIED',
+        previousValue: 'authorized_only',
+        updatedValue: '403_FORBIDDEN',
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target]);
+  return (
+    <Layout>
+      <ForbiddenPage />
+    </Layout>
+  );
+};
+
 /**
  * Prototype-only route guard.
- * Prevents direct navigation to dashboards/modules without a demo session,
- * and renders 403 when navigating outside the active role's allowedNav.
- * Does NOT trust URL query parameters (e.g. ?role=...) to grant access.
+ * - Blocks unauthenticated direct visits.
+ * - Ignores URL query parameters (e.g. ?role=CENTRAL_ADMIN).
+ * - Blocks non-CENTRAL_ADMIN users from /role-preview.
  */
-const ProtectedShell: React.FC<{ navKey?: NavKey; children: React.ReactNode }> = ({ navKey, children }) => {
-  const { session, role } = useApp();
+const ProtectedShell: React.FC<{ navKey?: NavKey; requireCentralAdmin?: boolean; children: React.ReactNode }> = ({
+  navKey,
+  requireCentralAdmin,
+  children,
+}) => {
+  const { session, isCentralAdmin, role } = useApp();
+  const location = useLocation();
   if (!session) {
     return <Navigate to="/login" replace />;
   }
+  if (requireCentralAdmin && !isCentralAdmin) {
+    return <DeniedTracker target={location.pathname} />;
+  }
   if (navKey && !role.allowedNav.includes(navKey)) {
-    return (
-      <Layout>
-        <ForbiddenPage />
-      </Layout>
-    );
+    return <DeniedTracker target={location.pathname} />;
   }
   return <Layout>{children}</Layout>;
 };
@@ -58,6 +87,7 @@ export default function App() {
           <Route path="/" element={<RootRedirect />} />
 
           <Route path="/dashboard" element={<ProtectedShell navKey="dashboard"><DashboardPage /></ProtectedShell>} />
+          <Route path="/role-preview" element={<ProtectedShell requireCentralAdmin><RolePreviewPage /></ProtectedShell>} />
           <Route path="/profile/security" element={<ProtectedShell><ProfileSecurityPage /></ProtectedShell>} />
           <Route path="/users" element={<ProtectedShell navKey="users"><UsersPage /></ProtectedShell>} />
           <Route path="/uploads" element={<ProtectedShell navKey="uploads"><UploadsPage /></ProtectedShell>} />

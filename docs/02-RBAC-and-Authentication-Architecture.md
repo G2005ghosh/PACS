@@ -43,6 +43,7 @@ flowchart TD
   - **Refresh Token (Opaque random 256-bit):** Long-lived (e.g., 8 hrs, bounded by idle timeout), stored **only** as an `HttpOnly`, `Secure`, `SameSite=Strict` cookie and **SHA-256 hashed** in the MongoDB `sessions` collection. Rotated on every refresh; reuse triggers session family revocation.
 - **Live Permission & Scope Resolution:** Permissions, data scope, and `tokenVersion` are **loaded from the database/cache on the server** (keyed by `userId` and invalidated immediately on role/user/scope change or logout-all) rather than trusted solely from JWT claims—so deactivation, password reset, or permission changes take effect immediately. *(See `users.tokenVersion` in Doc 04, `DB-03`.)*
 - **Inactivity Timeout:** Server checks `sessions.lastActivityAt` against configurable `sessionTimeoutMinutes` in `system_settings` (SRS §5.1).
+- **Proposed UX Change — Role Selection at Login `[PENDING STAKEHOLDER APPROVAL]`:** The original SRS assigns roles to accounts and does **not** mandate a user-facing role dropdown at login. The review-only prototype demonstrates an optional Role Selection dropdown where **Login ID + Password + Selected Role must all match the same account record**; the selected role **never** independently grants permissions, and production enforcement remains strictly server-side.
 
 ---
 

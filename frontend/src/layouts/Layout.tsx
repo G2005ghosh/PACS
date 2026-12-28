@@ -3,7 +3,8 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, Users, Upload, MessageSquareWarning, CheckSquare, Bell,
   BarChart3, CalendarCheck, GitCompareArrows, Landmark, Package, FolderKanban,
-  Settings, ScrollText, Menu, ChevronLeft, Shield, SlidersHorizontal, LogIn, LogOut,
+  Settings, ScrollText, Menu, ChevronLeft, Shield, SlidersHorizontal, LogIn,
+  LogOut, Eye, ArrowLeft,
 } from 'lucide-react';
 import { useApp } from '../AppContext';
 import { ROLE_PROFILES } from '../data/demoData';
@@ -27,7 +28,10 @@ const NAV_ITEMS: { key: NavKey; label: string; to: string; icon: React.ReactNode
 ];
 
 export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { session, logoutDemo, roleKey, setRoleKey, role, unreadCount, toasts, notify } = useApp();
+  const {
+    session, isCentralAdmin, isPreviewingOtherRole, logoutDemo,
+    roleKey, setPreviewRole, role, unreadCount, toasts, notify,
+  } = useApp();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -55,9 +59,10 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   }, []);
 
   const handleRoleSwitch = (nextRole: RoleKey) => {
-    setRoleKey(nextRole);
+    if (!isCentralAdmin) return;
+    setPreviewRole(nextRole);
     setToolsOpen(false);
-    notify(`Demo preview switched to ${ROLE_PROFILES[nextRole].shortLabel} (not real auth).`);
+    notify(`Read-only preview switched to ${ROLE_PROFILES[nextRole].shortLabel} (underlying role stays CENTRAL_ADMIN).`);
     navigate('/dashboard');
   };
 
@@ -73,7 +78,15 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           <span className="demo-banner-dot" aria-hidden="true" />
           REVIEW-ONLY PROTOTYPE · DEMO DATA — NOT LIVE GOVERNMENT DATA · No backend, DB or real auth connected
         </span>
-        <span style={{ fontSize: 11, opacity: 0.85 }}>Use “Prototype Tools” in header to switch roles or preview error states</span>
+        {isPreviewingOtherRole && (
+          <button
+            className="btn btn-sm"
+            style={{ minHeight: 24, padding: '2px 9px', fontSize: 11.5 }}
+            onClick={() => handleRoleSwitch('CENTRAL_ADMIN')}
+          >
+            <ArrowLeft size={12} /> Exit Preview → Central Admin
+          </button>
+        )}
       </div>
 
       <div className="app-shell">
@@ -101,11 +114,25 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 <span className="nav-label">{item.label}</span>
               </NavLink>
             ))}
+
+            {/* Dedicated Role Dashboard Preview menu item — CENTRAL_ADMIN ONLY */}
+            {isCentralAdmin && (
+              <NavLink
+                to="/role-preview"
+                className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                onClick={() => setMobileOpen(false)}
+                title="Role Dashboard Preview"
+                style={{ marginTop: 6, borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: 12 }}
+              >
+                <Eye size={17} />
+                <span className="nav-label">Role Dashboard Preview</span>
+              </NavLink>
+            )}
           </nav>
 
           <div className="sidebar-footer">
             <div className="sidebar-footer-text">
-              <div style={{ fontWeight: 600, color: '#cbd5e1' }}>BFMS PACS Prototype</div>
+              <div style={{ fontWeight: 600, color: '#dcefe8' }}>BFMS PACS Prototype</div>
               <div style={{ marginTop: 2 }}>Review-Only · Role-Filtered Menu</div>
             </div>
           </div>
@@ -114,11 +141,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         <div className="main-area">
           <header className="topbar">
             <div className="topbar-left">
-              <button
-                className="icon-btn mobile-only"
-                onClick={() => setMobileOpen(true)}
-                aria-label="Open navigation menu"
-              >
+              <button className="icon-btn mobile-only" onClick={() => setMobileOpen(true)} aria-label="Open navigation menu">
                 <Menu size={18} />
               </button>
               <button
@@ -133,10 +156,13 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 <Shield size={13} />
                 <span>{role.scopeBadge}</span>
               </span>
+              {isPreviewingOtherRole && (
+                <span className="badge warning">PREVIEW MODE: {role.shortLabel}</span>
+              )}
             </div>
 
             <div className="topbar-right">
-              {/* Collapsible Developer Prototype Tools Panel */}
+              {/* Collapsible Prototype Tools (role switcher strictly hidden for non-CENTRAL_ADMIN!) */}
               <div className="proto-tools-wrap" ref={toolsRef}>
                 <button
                   className="btn btn-sm"
@@ -145,28 +171,30 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                   aria-label="Prototype tools"
                 >
                   <SlidersHorizontal size={14} />
-                  <span>Prototype Tools</span>
+                  <span>{isCentralAdmin ? 'Preview Tools' : 'State Previews'}</span>
                 </button>
 
                 {toolsOpen && (
-                  <div className="proto-popover" role="region" aria-label="Developer prototype tools">
-                    <div>
-                      <div className="proto-popover-title">Dev Role Preview (Not Real Auth)</div>
-                      <select
-                        id="role-select"
-                        className="select"
-                        style={{ width: '100%' }}
-                        value={roleKey}
-                        onChange={(e) => handleRoleSwitch(e.target.value as RoleKey)}
-                      >
-                        {(Object.keys(ROLE_PROFILES) as RoleKey[]).map((k) => (
-                          <option key={k} value={k}>{ROLE_PROFILES[k].label}</option>
-                        ))}
-                      </select>
-                    </div>
+                  <div className="proto-popover" role="region" aria-label="Prototype tools">
+                    {isCentralAdmin && (
+                      <div>
+                        <div className="proto-popover-title">Central Admin Dashboard Preview</div>
+                        <select
+                          id="role-select"
+                          className="select"
+                          style={{ width: '100%' }}
+                          value={roleKey}
+                          onChange={(e) => handleRoleSwitch(e.target.value as RoleKey)}
+                        >
+                          {(Object.keys(ROLE_PROFILES) as RoleKey[]).map((k) => (
+                            <option key={k} value={k}>{ROLE_PROFILES[k].label}</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
 
                     <div>
-                      <div className="proto-popover-title">Auth &amp; System State Previews</div>
+                      <div className="proto-popover-title">System State Previews</div>
                       <div className="proto-state-grid">
                         <button className="btn btn-sm" onClick={() => goState('/login')}><LogIn size={13} /> Login</button>
                         <button className="btn btn-sm" onClick={() => goState('/states/403')}>403 Denied</button>
@@ -180,26 +208,16 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 )}
               </div>
 
-              <button
-                className="icon-btn"
-                onClick={() => navigate('/notifications')}
-                aria-label="Notifications"
-                title="Notifications"
-              >
+              <button className="icon-btn" onClick={() => navigate('/notifications')} aria-label="Notifications" title="Notifications">
                 <Bell size={17} />
                 {unreadCount > 0 && <span className="notif-dot">{unreadCount}</span>}
               </button>
 
-              <button
-                className="profile-chip"
-                onClick={() => navigate('/profile/security')}
-                aria-label="Profile and session security"
-                title="Profile & Security"
-              >
+              <button className="profile-chip" onClick={() => navigate('/profile/security')} aria-label="Profile and session security" title="Profile & Security">
                 <span className="profile-avatar">{initials || 'DP'}</span>
                 <span className="profile-meta">
                   <span className="profile-name">{session?.fullName ?? 'Demo User'}</span>
-                  <span className="profile-role">{role.shortLabel}</span>
+                  <span className="profile-role">{session?.roleKey ?? role.shortLabel}</span>
                 </span>
               </button>
 

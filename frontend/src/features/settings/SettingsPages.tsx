@@ -150,9 +150,10 @@ export const SettingsPage: React.FC = () => {
 };
 
 export const AuditLogsPage: React.FC = () => {
+  const { auditLogs } = useApp();
   const [search, setSearch] = useState('');
   const [outcome, setOutcome] = useState('ALL');
-  const filtered = DEMO_AUDIT_LOGS.filter((l) => {
+  const filtered = auditLogs.filter((l) => {
     const oOk = outcome === 'ALL' || l.outcome === outcome;
     const tOk = `${l.actor} ${l.module} ${l.action} ${l.recordRef}`.toLowerCase().includes(search.toLowerCase());
     return oOk && tOk;

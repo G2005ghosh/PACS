@@ -5,12 +5,14 @@ import {
   ChevronDown, ChevronRight, LogOut, Clock, CheckCircle2,
 } from 'lucide-react';
 import { useApp } from '../../AppContext';
-import { DEMO_AUTH_ACCOUNTS } from '../../data/demoAuth';
+import { DEMO_AUTH_ACCOUNTS, LOGIN_ROLE_OPTIONS } from '../../data/demoAuth';
+import { RoleKey } from '../../types';
 import { Badge, Notice, PageHeader, PendingTag } from '../../components/UI';
 
 export const LoginPage: React.FC = () => {
   const [loginId, setLoginId] = useState('');
   const [password, setPassword] = useState('');
+  const [selectedRole, setSelectedRole] = useState<Exclude<RoleKey, 'OPERATOR_PREVIEW'> | ''>('');
   const [showPw, setShowPw] = useState(false);
   const [remember, setRemember] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -23,14 +25,14 @@ export const LoginPage: React.FC = () => {
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!loginId.trim() || !password.trim()) {
-      setErr({ message: 'Please enter both your Login ID and Password.' });
+    if (!loginId.trim() || !password.trim() || !selectedRole) {
+      setErr({ message: 'Please enter your Login ID, Password, and select your assigned Role.' });
       return;
     }
     setErr(null);
     setLoading(true);
     setTimeout(() => {
-      const res = loginDemo(loginId, password);
+      const res = loginDemo(loginId, password, selectedRole);
       setLoading(false);
       if (!res.ok) {
         setErr({ code: res.code, message: res.message });
@@ -90,12 +92,12 @@ export const LoginPage: React.FC = () => {
             </div>
           </section>
 
-          {/* Right Common Sign-In Form (NO role dropdown!) */}
+          {/* Right Common Sign-In Form (Role Selection + Credentials) */}
           <section className="login-form-panel">
             <div>
               <h2 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: 'var(--text)' }}>Sign in to Portal</h2>
               <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-muted)' }}>
-                Enter your unique Login ID and Password. Your assigned role is loaded automatically.
+                Enter Login ID, Password, and your assigned Role. All three must match your account record.
               </p>
             </div>
 
@@ -111,12 +113,38 @@ export const LoginPage: React.FC = () => {
             )}
             {err && (
               <Notice variant={err.code === 'TEMP_FAILURE' ? 'warning' : 'danger'}>
-                <strong>{err.code === 'ACCOUNT_INACTIVE' ? 'Account Unavailable: ' : err.code === 'TEMP_FAILURE' ? 'Temporary Error: ' : ''}</strong>
+                <strong>
+                  {err.code === 'ACCOUNT_INACTIVE'
+                    ? 'Account Unavailable: '
+                    : err.code === 'ROLE_MISMATCH'
+                      ? 'Role Mismatch: '
+                      : err.code === 'TEMP_FAILURE'
+                        ? 'Temporary Error: '
+                        : ''}
+                </strong>
                 {err.message}
               </Notice>
             )}
 
             <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }} noValidate>
+              <div className="form-field">
+                <label className="form-label" htmlFor="login-role">
+                  Role Selection <PendingTag label="PROPOSED UX — PENDING APPROVAL" />
+                </label>
+                <select
+                  id="login-role"
+                  className="select"
+                  value={selectedRole}
+                  onChange={(e) => setSelectedRole(e.target.value as Exclude<RoleKey, 'OPERATOR_PREVIEW'> | '')}
+                  disabled={loading}
+                >
+                  <option value="">-- Select your assigned role --</option>
+                  {LOGIN_ROLE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              </div>
+
               <div className="form-field">
                 <label className="form-label" htmlFor="login-id">Unique Login ID</label>
                 <input
@@ -199,7 +227,7 @@ export const LoginPage: React.FC = () => {
                         type="button"
                         className="btn btn-sm"
                         style={{ minHeight: 26, padding: '2px 8px', fontSize: 11 }}
-                        onClick={() => { setLoginId(acc.loginId); setPassword(acc.demoPasscode); setErr(null); }}
+                        onClick={() => { setLoginId(acc.loginId); setPassword(acc.demoPasscode); setSelectedRole(acc.roleKey); setErr(null); }}
                       >
                         Fill
                       </button>
@@ -214,7 +242,7 @@ export const LoginPage: React.FC = () => {
                       type="button"
                       className="btn btn-sm"
                       style={{ minHeight: 26, padding: '2px 8px', fontSize: 11 }}
-                      onClick={() => { setLoginId('error.demo'); setPassword('demo'); setErr(null); }}
+                      onClick={() => { setLoginId('error.demo'); setPassword('demo'); setSelectedRole('CENTRAL_ADMIN'); setErr(null); }}
                     >
                       Fill
                     </button>

@@ -41,8 +41,8 @@ Every screen displays **`REVIEW-ONLY PROTOTYPE · DEMO DATA — NOT LIVE GOVERNM
 
 | Module | Route(s) | Screens Covered | Demo Interactions |
 |---|---|---|---|
-| **Authentication** | `/login`, `/forgot-password`, `/reset-password`, `/profile/security` | `UI-AUTH-01`–`04` | Show/hide password, policy checklist, simulated reset, revoke demo active sessions |
-| **Role Dashboards** | `/dashboard` | `UI-DSH-01`–`07` + Provisional `OPERATOR_PREVIEW` | Dev-only role switcher, Normal/Loading/Empty/Error toggles, Recharts bar/line/pie charts, pending-work filter |
+| **Authentication** | `/login`, `/forgot-password`, `/reset-password`, `/profile/security` | `UI-AUTH-01`–`04` | Common login w/ **Role Selection dropdown `[PROPOSED UX — PENDING APPROVAL]`** (validates Login ID + Password + Role together), show/hide password, demo autofill, recovery flow, logout & session expiry |
+| **Role Dashboards** | `/dashboard`, `/role-preview` | `UI-DSH-01`–`07` + Provisional `OPERATOR_PREVIEW` | All 7 role dashboards; dedicated **`Role Dashboard Preview`** strictly for `CENTRAL_ADMIN` (hidden & `403` for all other roles) |
 | **User Management** | `/users` | `UI-USR-01`–`03` | Search/filter, Create User modal (no default password note), Deactivation & Handover modal |
 | **Data Upload & Mgmt** | `/uploads` | `UI-UPL-01`–`04` | Upload history, row-level validation tabs (incl. rejected/duplicate/failed), demo dropzone, simulated re-upload & export |
 | **Complaint Management** | `/complaints` | `UI-CMP-01`–`04` | Search/status/overdue filter, Register Complaint, Detail modal w/ timeline + status/escalate/close transitions |

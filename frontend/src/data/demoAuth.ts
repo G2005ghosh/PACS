@@ -2,9 +2,11 @@
  * PROTOTYPE-ONLY DEMONSTRATION AUTHENTICATION FIXTURES
  * ----------------------------------------------------
  * - Strictly fictional accounts for UI/UX review ONLY.
+ * - Role selection at login is a PROPOSED UX CHANGE pending stakeholder approval
+ *   (original SRS specifies assigned roles only).
+ * - Selected role NEVER independently grants permissions; all three
+ *   (Login ID, Password, Selected Role) must match the same account fixture.
  * - NEVER use client-side fixtures or plain credentials in production.
- * - Production authentication MUST run server-side with Argon2id hashing,
- *   rotating HttpOnly refresh tokens, CSRF, rate limiting, and audit logs.
  */
 
 import { RoleKey } from '../types';
@@ -22,13 +24,30 @@ export interface DemoAuthAccount {
 export interface DemoAuthSession {
   loginId: string;
   fullName: string;
+  /** True assigned role of the authenticated account (never overwritten by preview). */
   roleKey: Exclude<RoleKey, 'OPERATOR_PREVIEW'>;
   authenticatedAt: string;
 }
 
+export type DemoAuthErrorCode =
+  | 'INVALID_CREDENTIALS'
+  | 'ROLE_MISMATCH'
+  | 'ACCOUNT_INACTIVE'
+  | 'TEMP_FAILURE';
+
 export type DemoAuthResult =
   | { ok: true; session: DemoAuthSession }
-  | { ok: false; code: 'INVALID_CREDENTIALS' | 'ACCOUNT_INACTIVE' | 'TEMP_FAILURE'; message: string };
+  | { ok: false; code: DemoAuthErrorCode; message: string };
+
+export const LOGIN_ROLE_OPTIONS: { value: Exclude<RoleKey, 'OPERATOR_PREVIEW'>; label: string }[] = [
+  { value: 'CENTRAL_ADMIN', label: 'CENTRAL_ADMIN — Central / System Administrator' },
+  { value: 'SOCIETY_ADMIN', label: 'SOCIETY_ADMIN — Society Administrator' },
+  { value: 'CEO_DRC', label: 'CEO_DRC — CEO / DRCs [Scope Pending UQ-01]' },
+  { value: 'DISTRICT_USER', label: 'DISTRICT_USER — District User' },
+  { value: 'PACS_USER', label: 'PACS_USER — PACS User' },
+  { value: 'ECOURSE_USER', label: 'E_COURSE_USER — e-Course User [Pending UQ-02]' },
+  { value: 'OTHER_USER', label: 'OTHER_USER — Other Authorized Users' },
+];
 
 export const DEMO_AUTH_ACCOUNTS: DemoAuthAccount[] = [
   {
@@ -107,10 +126,13 @@ export const DEMO_AUTH_ACCOUNTS: DemoAuthAccount[] = [
 
 export const DEMO_SESSION_KEY = 'bfms_pacs_demo_session';
 
-export function authenticateDemoUser(rawLoginId: string, rawPassword: string): DemoAuthResult {
+export function authenticateDemoUser(
+  rawLoginId: string,
+  rawPassword: string,
+  selectedRole: Exclude<RoleKey, 'OPERATOR_PREVIEW'>,
+): DemoAuthResult {
   const loginId = rawLoginId.trim().toLowerCase();
 
-  // Simulated temporary failure trigger for UI state review
   if (loginId === 'error.demo') {
     return {
       ok: false,
@@ -133,6 +155,14 @@ export function authenticateDemoUser(rawLoginId: string, rawPassword: string): D
       ok: false,
       code: 'ACCOUNT_INACTIVE',
       message: 'This account is currently inactive or unavailable. Please contact your system administrator.',
+    };
+  }
+
+  if (matched.roleKey !== selectedRole) {
+    return {
+      ok: false,
+      code: 'ROLE_MISMATCH',
+      message: 'The selected role does not match the role assigned to this account. Role selection cannot grant unauthorized access.',
     };
   }
 
