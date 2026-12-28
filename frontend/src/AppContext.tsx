@@ -12,6 +12,12 @@ import {
   ROLE_PROFILES,
 } from './data/demoData';
 import {
+  authenticateDemoUser,
+  DEMO_SESSION_KEY,
+  DemoAuthResult,
+  DemoAuthSession,
+} from './data/demoAuth';
+import {
   DemoAsset,
   DemoComplaint,
   DemoFileRecord,
@@ -30,7 +36,23 @@ interface ToastItem {
   message: string;
 }
 
+function loadStoredSession(): DemoAuthSession | null {
+  try {
+    const raw = sessionStorage.getItem(DEMO_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as DemoAuthSession;
+    if (!parsed?.loginId || !parsed?.roleKey || !ROLE_PROFILES[parsed.roleKey]) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 interface AppContextValue {
+  session: DemoAuthSession | null;
+  loginDemo: (loginId: string, password: string) => DemoAuthResult;
+  logoutDemo: (notifyMsg?: string) => void;
+  expireSessionDemo: () => void;
   roleKey: RoleKey;
   setRoleKey: (k: RoleKey) => void;
   role: RoleProfile;
@@ -61,7 +83,8 @@ interface AppContextValue {
 const AppContext = createContext<AppContextValue | null>(null);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [roleKey, setRoleKey] = useState<RoleKey>('CENTRAL_ADMIN');
+  const [session, setSession] = useState<DemoAuthSession | null>(() => loadStoredSession());
+  const [roleKey, setRoleKey] = useState<RoleKey>(() => loadStoredSession()?.roleKey ?? 'CENTRAL_ADMIN');
   const [users, setUsers] = useState<DemoUser[]>(DEMO_USERS);
   const [uploads, setUploads] = useState<DemoUpload[]>(DEMO_UPLOADS);
   const [complaints, setComplaints] = useState<DemoComplaint[]>(DEMO_COMPLAINTS);
@@ -85,9 +108,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }, 3800);
   };
 
+  const loginDemo = (loginId: string, password: string): DemoAuthResult => {
+    const res = authenticateDemoUser(loginId, password);
+    if (res.ok) {
+      setSession(res.session);
+      setRoleKey(res.session.roleKey);
+      try {
+        sessionStorage.setItem(DEMO_SESSION_KEY, JSON.stringify(res.session));
+      } catch {
+        // ignore storage restrictions
+      }
+      notify(`Signed in as ${res.session.fullName} (prototype demo session only).`);
+    }
+    return res;
+  };
+
+  const logoutDemo = (notifyMsg?: string) => {
+    setSession(null);
+    try {
+      sessionStorage.removeItem(DEMO_SESSION_KEY);
+    } catch {
+      // ignore
+    }
+    if (notifyMsg) notify(notifyMsg);
+  };
+
+  const expireSessionDemo = () => {
+    logoutDemo('Demo session expired due to simulated inactivity timeout.');
+  };
+
   return (
     <AppContext.Provider
       value={{
+        session, loginDemo, logoutDemo, expireSessionDemo,
         roleKey, setRoleKey, role, hasPerm,
         users, setUsers, uploads, setUploads, complaints, setComplaints,
         solutions, setSolutions, notifications, setNotifications, unreadCount,

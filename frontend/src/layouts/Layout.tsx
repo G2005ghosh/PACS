@@ -3,7 +3,7 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, Users, Upload, MessageSquareWarning, CheckSquare, Bell,
   BarChart3, CalendarCheck, GitCompareArrows, Landmark, Package, FolderKanban,
-  Settings, ScrollText, Menu, ChevronLeft, Shield, SlidersHorizontal, LogIn,
+  Settings, ScrollText, Menu, ChevronLeft, Shield, SlidersHorizontal, LogIn, LogOut,
 } from 'lucide-react';
 import { useApp } from '../AppContext';
 import { ROLE_PROFILES } from '../data/demoData';
@@ -27,7 +27,7 @@ const NAV_ITEMS: { key: NavKey; label: string; to: string; icon: React.ReactNode
 ];
 
 export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { roleKey, setRoleKey, role, unreadCount, toasts, notify } = useApp();
+  const { session, logoutDemo, roleKey, setRoleKey, role, unreadCount, toasts, notify } = useApp();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -37,7 +37,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
   const visibleNav = NAV_ITEMS.filter((item) => role.allowedNav.includes(item.key));
 
-  const initials = role.shortLabel
+  const initials = (session?.fullName ?? role.shortLabel)
     .split(/[\s/()]+/)
     .filter(Boolean)
     .slice(0, 2)
@@ -198,9 +198,18 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               >
                 <span className="profile-avatar">{initials || 'DP'}</span>
                 <span className="profile-meta">
-                  <span className="profile-name">Demo User</span>
+                  <span className="profile-name">{session?.fullName ?? 'Demo User'}</span>
                   <span className="profile-role">{role.shortLabel}</span>
                 </span>
+              </button>
+
+              <button
+                className="icon-btn"
+                onClick={() => { logoutDemo('Signed out of prototype demo session.'); navigate('/login?reason=logout'); }}
+                aria-label="Sign out"
+                title="Sign out (Demo)"
+              >
+                <LogOut size={16} />
               </button>
             </div>
           </header>
