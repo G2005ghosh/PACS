@@ -1,8 +1,8 @@
 # BFMS PACS System — Architecture & Approval Pack
 
 **Source SRS:** [BFMS_Pacs_System.docx](file:///d:/PC/Blogs/pacs/BFMS_Pacs_System.docx) (Version 1.0, *Draft for development approval*)  
-**Stack:** React.js · Node.js / Express.js · MongoDB Atlas · Claude Code (with project-specific Skills)  
-**Implementation Status:** **PAUSED — Awaiting Stakeholder Approval** *(Zero application code written; Critical/High architecture corrections applied per `08` & `09`)*
+**Stack:** React.js · Node.js / Express.js (TypeScript) · MongoDB Atlas (Mongoose) · Claude Code (with project-specific Skills)  
+**Implementation Status:** **FRONTEND REVIEW PROTOTYPE COMPLETE — BACKEND PAUSED Awaiting Formal Stakeholder Approval** *(Zero backend code written; technical specs `DB-04`–`10`, `SEC-05`–`11`, `API-03`–`05`, `DEV-01`–`03` completed in `docs/`)*
 
 ---
 
@@ -19,13 +19,20 @@
 | 06 | [06-Security-Architecture.md](file:///d:/PC/Blogs/pacs/docs/06-Security-Architecture.md) | **Task 6** — Argon2id, session rotation, dual-layer authz, input/upload safety, bank field encryption, immutable audit |
 | 07 | [07-System-Architecture-API-and-Dev-Plan.md](file:///d:/PC/Blogs/pacs/docs/07-System-Architecture-API-and-Dev-Plan.md) | **Task 7** — System architecture, REST API spec, folder structure, Claude Code Skills, future Razorpay boundary, 12-phase plan |
 | 08 | [08-Final-Architecture-Consistency-Audit.md](file:///d:/PC/Blogs/pacs/docs/08-Final-Architecture-Consistency-Audit.md) | **Audit** — Cross-document consistency re-audit, corrected statuses & remaining issues |
-| 09 | [09-Architecture-Change-Log.md](file:///d:/PC/Blogs/pacs/docs/09-Architecture-Change-Log.md) | **Change Control** — Full log of all Critical/High corrections applied by audit ID |
+| 09 | [09-Architecture-Change-Log.md](file:///d:/PC/Blogs/pacs/docs/09-Architecture-Change-Log.md) | **Change Control** — Full log of all Critical/High & Pre-Backend resolution updates |
+| 10 | [10-Pre-Prototype-Readiness-and-Action-Plan.md](file:///d:/PC/Blogs/pacs/docs/10-Pre-Prototype-Readiness-and-Action-Plan.md) | **Readiness** — Bucket 1–5 issue classification & security readiness |
+| 11–18 | `11`–`18` Prototype & Audit Reports | Frontend prototype, theme, auth, admin hardening, handover & live IST audit logs |
+| 19 | [19-ADR-01-Database-Technology-Decision.md](file:///d:/PC/Blogs/pacs/docs/19-ADR-01-Database-Technology-Decision.md) | **ADR-01** — MongoDB Atlas vs. SRS §6 relational DB waiver analysis (`PROPOSED — NOT APPROVED`) |
+| 20 | [20-Pre-Backend-Resolution-and-Readiness-Report.md](file:///d:/PC/Blogs/pacs/docs/20-Pre-Backend-Resolution-and-Readiness-Report.md) | **Final Gate** — Pre-backend resolution summary, consistency audit & readiness decision |
+| 21 | [21-Stakeholder-Decision-and-Approval-Pack.md](file:///d:/PC/Blogs/pacs/docs/21-Stakeholder-Decision-and-Approval-Pack.md) | **Approval Pack** — Plain-language decision pack, tracker & sign-off template for all 20 pending decisions |
 
 ---
 
-## 2. Key Architecture Decisions Requiring Approval
+## 2. Key Architecture Decisions Requiring Approval (`ADR-01`–`06`)
 
-1. **ADR-01 (Critical — Relational vs. MongoDB):** SRS §6 specifies a normalized relational database, while the target stack is **MongoDB Atlas**. Proposed: proceed with MongoDB Atlas using `ObjectId` references, `$jsonSchema` validation, scoped indexes, append-only history collections, and replica-set transactions.
+> **Classification Note:** `ADR-01`, `ADR-02`, `ADR-03`, `ADR-05`, and `ADR-06` require **Stakeholder / PM / Department / Security** approval. **`ADR-04`** is an **Internal Technical Decision** (Technical Lead) and does not require non-technical department sign-off.
+
+1. **ADR-01 (Critical — SRS §6 Deviation / MongoDB Atlas — `PROPOSED — NOT APPROVED`):** SRS §6 specifies a normalized relational database (21 tables), while the target stack is **MongoDB Atlas (Node.js + Express + TypeScript + Mongoose)** per owner direction. Formal SRS §6 waiver required; relational guarantees are enforced via `ObjectId` refs, service-layer FK/child-ref checks (`DB-04`), `$jsonSchema` (`DB-06`), partial unique indexes (`DB-01`), append-only history collections, and replica-set ACID transactions (`DB-05`). See [19-ADR-01-Database-Technology-Decision.md](file:///d:/PC/Blogs/pacs/docs/19-ADR-01-Database-Technology-Decision.md).
 2. **ADR-02 (MongoDB Atlas Tier):** Use M0 for local dev and **M10+** for staging/production (ACID multi-document transactions, continuous backups, VPC peering).
 3. **ADR-03 (File Storage):** Use **private S3-compatible object storage** for uploads/attachments/report exports rather than MongoDB GridFS.
 4. **ADR-04 (Background Jobs):** Start with a **Node worker backed by MongoDB job collections** for attendance sync, overdue reminders, and async Excel/PDF exports.
@@ -55,7 +62,31 @@ Full list (`UQ-01`–`UQ-13`) is in [01-SRS-Analysis-and-Traceability-Matrix.md]
 - [ ] Dashboard layouts & report formats (`03-Dashboard-Designs.md`, `UQ-13`)
 - [ ] External API specifications / fallback rules (`UQ-07`, `UQ-08`, `UQ-09`)
 - [ ] Security controls & bank account reveal policy (`06-Security-Architecture.md`, `UQ-10`)
-- [ ] Development timeline & phase-wise milestones (`07-System-Architecture-API-and-Dev-Plan.md`)
+- [ ] Sign-off on proposed UX additions: `/login` Role Selection dropdown & provisional `OPERATOR_PREVIEW` mapping (`docs/13`, `docs/17`)
+
+---
+
+## 5. Stakeholder Approval Register (`20` Unique Decisions Across `15` Rows — `PENDING APPROVAL`)
+
+> **Decision Breakdown:** **19 Stakeholder / External Decisions** + **1 Internal Technical Decision** (`ADR-04`). Zero items are approved; all 7 official SRS roles remain unchanged.
+
+| Decision / ID | Topic | Scope / Decision Type | Proposed / Recommended Option | Approval Owner | Status |
+|---|---|---|---|---|---|
+| **ADR-01 (`UQ-03`)** | MongoDB Atlas vs. SRS §6 Relational DB | Stakeholder (SRS §6 Waiver) | Option A: MongoDB Atlas (`M10+` rec., TypeScript/Mongoose) + formal SRS §6 deviation waiver | PM / Dept / Tech Lead | **PROPOSED — NOT APPROVED** |
+| **ADR-02 (`UQ-12`)** | Atlas Production Tier, Scale & RPO/RTO | Stakeholder | M0 dev, M10+ staging/prod recommended (PITR, VPC peering) | PM / IT Ops | **PENDING APPROVAL** |
+| **ADR-03** | Private Object Storage | Stakeholder | Private S3-compatible bucket (signed URLs, `CLEAN` gate) | IT / Security | **PENDING APPROVAL** |
+| **ADR-04** | Background Worker Queue | **Internal Technical** | Node worker + MongoDB job collections | Tech Lead | **PENDING APPROVAL** |
+| **ADR-05 (`UQ-02`)** | e-Course Module Scope | Stakeholder | Defer functional module until formal FRs provided | Dept / PM | **PENDING APPROVAL** |
+| **ADR-06** | Future Razorpay Boundary | Stakeholder | Dormant `IPaymentGatewayAdapter` interface only (zero SDK/keys/routes) | PM / Dept | **PENDING APPROVAL** |
+| **UQ-01 (`CNF-03`)** | `CEO_DRC` Jurisdiction, Approvals & Audit Visibility | Stakeholder | Assigned district/society oversight; Audit Logs withheld from `CEO_DRC` unless explicitly granted | Dept / Nodal Officer | **PENDING APPROVAL** |
+| **PRM-05 (SA)** | `SOCIETY_ADMIN` `pacs:update_profile` grant | Stakeholder | Allow profile edit (stripping `status`) while keeping `pacs:change_status` restricted | Dept / Nodal Officer | **PENDING APPROVAL** |
+| **CNF-04 (SA/DU)** | `assets:dispose` role grant | Stakeholder | Restrict `assets:dispose` to `CENTRAL_ADMIN` initially (or explicit SA/DU grant if approved) | Dept / Nodal Officer | **PENDING APPROVAL** |
+| **UQ-04 / UQ-05** *(2 decisions)* | Complaint/File SLAs (`UQ-04`) & Escalation Chain (`UQ-05`) | Stakeholder | Configurable SLA thresholds (`system_settings`) & multi-tier escalation | Department | **PENDING APPROVAL** |
+| **UQ-06** | Official Excel/CSV Upload Templates | Stakeholder | Data-driven template schemas per entity + composite duplicate keys | Department | **PENDING APPROVAL** |
+| **UQ-07 / UQ-08 / UQ-09** *(3 decisions)* | External Attendance (`UQ-07`), Bank (`UQ-08`) & Email/SMS (`UQ-09`) APIs | Stakeholder + External | Proposed adapter contracts (`07`); manual Bank import fallback (`UQ-08`); in-app first (`UQ-09`) | Providers / IT / Dept | **PENDING APPROVAL** |
+| **UQ-10 (`SEC-07`)** | Bank Unmasking Roles & MFA | Stakeholder | `CENTRAL_ADMIN` only + mandatory reason + step-up MFA | Dept / Security | **PENDING APPROVAL** |
+| **UQ-11 / UQ-13** *(2 decisions)* | Official Master Lists (`UQ-11`) & Report Layouts / FY Rules (`UQ-13`) | Stakeholder | Import authoritative lists; FY Apr–Mar + standard PDF/Excel templates | Department | **PENDING APPROVAL** |
+| **PROPOSED UX** *(2 decisions)* | `/login` Role Selector & `OPERATOR_PREVIEW` mapping | Stakeholder | Keep optional/provisional until mapped to official SRS role or removed | PM / Dept | **PENDING APPROVAL** |
 
 ---
 

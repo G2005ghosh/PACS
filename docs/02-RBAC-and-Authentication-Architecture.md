@@ -129,7 +129,9 @@ Legend: **F** = Full (within scope) · **V** = View · **C** = Create · **U** =
 
 ## 6. Special Authorization Rules
 
-1. **No Self-Approval / Separation of Duties (Recommended):** The officer who submits a complaint solution (`solutions.submittedBy`) should not be allowed to verify their own solution (`solutions.verifiedBy`) unless explicitly overridden by `CENTRAL_ADMIN` with an audit reason.
+1. **No Self-Approval / Separation of Duties (Recommended):** The officer who submits a complaint solution (`solutions.responsibleOfficerId`, aliased `submittedBy` in UI payloads — `CNF-07`) must not be allowed to verify their own solution (`solutions.verifiedBy`) unless explicitly overridden by `CENTRAL_ADMIN` with an audit reason.
+2. **Central Dashboard (`CNF-06`):** `GET /api/v1/dashboard/central` requires `dashboard:view_central` (granted to `CENTRAL_ADMIN` and any role explicitly approved by the department).
+3. **CEO/DRC User Directory Projection (`PRM-07`):** When `CEO_DRC` views User Directory (`users:view`), the API projection must exclude `passwordHash`, `passwordHistory`, `failedLoginAttempts`, `lockUntil`, `allowPermissions`, and `denyPermissions`.
 2. **No Automatic Status Changes:** PACS/Bank comparison screens can only record `verificationStatus` and `remarks` (`pacs_bank_status:verify`). Changing master `pacs.status` or `bank_accounts.status` requires a separate privileged workflow with audit log.
 3. **Immutable Audit Logs:** Even `CENTRAL_ADMIN` has **read-only** access to `audit_logs` via the application. No `UPDATE` or `DELETE` API endpoints exist for `audit_logs`, `complaint_history`, `asset_movements`, or `file_movements`.
 4. **Menu Visibility vs. API Enforcement:** Hiding sidebar items on React is UX only; **every** Express route enforces `authenticate → requirePermission(...) → applyDataScope(...)`.

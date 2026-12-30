@@ -63,7 +63,7 @@ flowchart TB
 - Standard JSON Envelope:
   - Success: `{ success: true, data, meta: { page, limit, total, totalPages }, requestId }`
   - Error: `{ success: false, error: { code, message, details[] }, requestId }`
-- Pagination & Filtering: `?page=1&limit=20&sort=-createdAt&search=...&fromDate=...&toDate=...`
+- Pagination & Filtering: `?page=1&limit=20&sort=-createdAt&search=...&fromDate=...&toDate=...` (**`API-03`:** server enforces `defaultLimit = 20`, `maxLimit = 100`; large exports use `POST /reports/export` async worker).
 - Standard HTTP Codes: `200`, `201`, `202` (async job), `400`, `401`, `403`, `404`, `409` (duplicate / stale concurrency version), `422` (validation), `423` (locked / attachment scan pending), `429` (rate limit), `500`.
 - **Optimistic Concurrency Control (`API-02`):** Stateful mutable resources (`complaints`, `solutions`, `files`, `assets`, `pacs`, `pacs_bank_status`, `bank_accounts`, `users`) return an `ETag` / `version` integer. Updates and workflow transitions (`forward`, `verify`, `close`, `status`) must include `If-Match` or `expectedVersion` and check state-machine preconditions atomically inside a transaction; mismatches return `409 CONFLICT_STALE_VERSION`.
 - Every protected endpoint enforces `authenticate`, `checkTokenVersion`, `requirePermission`, and `applyDataScope`.
@@ -92,8 +92,8 @@ flowchart TB
 | **Solutions** | `GET/POST /solutions` · `GET /solutions/:id` · `POST /solutions/:id/verify` | `solutions:*` | Submit, view, verify/reject (`FR-017`–`021`) |
 | **Notifications** | `GET /notifications` · `PATCH /notifications/:id/read` · `POST /notifications/read-all` | Authenticated (`SELF`) | In-app alerts (`FR-022`–`025`) |
 | | `GET/POST/PATCH /notification-rules` | `notifications:configure` | Rule config (`FR-026`) |
-| **Dashboard** | `GET /dashboard` · `GET /dashboard/central` | Authenticated / `CA` | Live role-scoped KPI aggregates (`FR-027`–`028`) |
-| **Reports** | `GET /reports/:type` · `POST /reports/export` (`202`) · `GET /reports/history` | `reports:view`/`export` | Scoped reports & redacted exports (`SEC-04`, `FR-029`–`034`) |
+| **Dashboard** | `GET /dashboard` · `GET /dashboard/central` | Authenticated / `dashboard:view_central` (`CNF-06`) | Live role-scoped KPI aggregates (`FR-027`–`028`) |
+| **Reports** | `GET /reports/:type` · `POST /reports/export` (`202`) · `GET /reports/history` | `reports:view`/`export` | Scoped reports & redacted exports (`SEC-04`, `REQ-07`: unresolved complaints stay visible per `FR-021`; `REQ-06`: `FR-084` FY/Quarter/Month presets) |
 | | `GET /reports/jobs/:jobId` · `GET /reports/jobs/:jobId/download` | `reports:export` | Async export job status & download (`API-01`) |
 | **Attendance** | `GET /attendance` · `GET /attendance/reports` · `GET /attendance/missing` | `attendance:view` | Scoped attendance (`FR-037`–`039`) |
 | | `GET /attendance/sync-logs` · `POST /attendance/sync` · `POST /attendance/sync/:id/retry` | `attendance:sync` | API logs & retry (`FR-040`–`041`) |
@@ -212,3 +212,86 @@ bfms-pacs/
 - [ ] UAT Report & Defect Register
 - [ ] Deployment, Backup/Restore DR Procedure & User/Admin Manuals
 - [ ] Technical Handover & Training
+
+
+---
+
+## 6. Canonical Error Code Catalog (`API-04`)
+
+All Express error responses use `{ success: false, error: { code, message, details[] }, requestId }`:
+
+| Canonical Error Code | HTTP Status | Trigger / Meaning |
+|---|---|---|
+| `AUTH_INVALID_CREDENTIALS` | `401` | Invalid login ID or password (uniform anti-enumeration response) |
+| `AUTH_SESSION_EXPIRED` | `401` | Access token expired or revoked (`tokenVersion` mismatch) |
+| `ACCOUNT_LOCKED` | `423` | `(loginId, IP)` temporarily locked after 5 consecutive failures (`SEC-06`) |
+| `CSRF_INVALID` | `403` | Missing/mismatched `X-CSRF-Token` or invalid `Origin` (`SEC-05`) |
+| `SCOPE_EMPTY_DENIED` | `403` | Fail-closed empty `CUSTOM`/`COURSE_ONLY` allow-list (`PRM-03`) |
+| `FORBIDDEN` | `403` | Missing permission (`module:action`) or out-of-jurisdiction access |
+| `NOT_FOUND` | `404` | Record missing or excluded by scope filter |
+| `CONFLICT_STALE_VERSION` | `409` | Optimistic concurrency `version` / `If-Match` mismatch (`API-02`) |
+| `MASTER_HAS_ACTIVE_REFERENCES` | `409` | Master soft-delete blocked due to active child references (`DB-04`) |
+| `LOCKED_SCAN_PENDING` | `423` | Attachment download blocked while `scanStatus !== 'CLEAN'` (`SEC-03`) |
+| `VALIDATION_ERROR` | `400`/`422` | Zod schema or file/row validation failure |
+| `RATE_LIMITED` | `429` | Endpoint rate-limit exceeded (`SEC-09`, includes `Retry-After`) |
+| `EXTERNAL_API_UNAVAILABLE` | `502`/`503` | Upstream Attendance/Bank/Email/SMS provider unreachable (`API-05`) |
+| `INTERNAL_SERVER_ERROR` | `500` | Unhandled server exception (stack trace never sent to client) |
+
+---
+
+## 7. External Integration Contracts & Resilience (`API-05`, `UQ-07`–`UQ-09`)
+
+> [!IMPORTANT]
+> **External Provider Boundary:** Actual external API endpoints, credentials, and schemas are **not** available yet. All contracts below are **[PROPOSED INTERFACE CONTRACTS — PENDING PROVIDER DOCUMENTATION & APPROVAL]**. Zero live credentials or unapproved endpoints are invented.
+
+### 7.1 Shared Resilience Policy (`API-05`)
+- **Timeouts:** `connectTimeout: 5000ms`, `requestTimeout: 15000ms` (configurable via env).
+- **Retry Policy:** Exponential backoff with full jitter (`base: 2s`, `factor: 2`, `maxRetries: 3`) on `5xx`/network errors only (never retry `4xx` auth/validation errors).
+- **Distributed Sync Lock:** Acquire MongoDB lease lock (`system_settings` / `sync_locks` TTL) before scheduled Attendance/Bank sync to prevent duplicate concurrent runs.
+- **Circuit Breaker:** Open circuit for `5 min` after `5` consecutive upstream failures; surface `API_UNAVAILABLE` cleanly.
+
+### 7.2 Proposed Attendance API Contract (`UQ-07`)
+- **Purpose:** Fetch daily PACS/society attendance telemetry (`FR-035`–`FR-041`).
+- **Provider / Ownership:** External Attendance System Provider *(pending `UQ-07` docs & credentials)*.
+- **Auth Method:** Proposed `OAuth2 Client Credentials` or `HTTPS API Key / mTLS` via secret manager.
+- **Request / Response Format:** Proposed `GET /attendance/daily?date=YYYY-MM-DD&districtCode=...` returning `{ date, units: [{ pacsCode, presentCount, absentCount, status: "PRESENT"|"DELAYED"|"MISSING" }] }`.
+- **Rate Limits / Error Handling:** Respect provider `429 Retry-After`; map failures to `EXTERNAL_API_UNAVAILABLE` + `api_logs` retry queue.
+- **Logging & Redaction (`SEC-11`):** Strip auth headers/tokens/stack traces; store counts + `requestId` only.
+- **Failure & Fallback Behaviour (Strict Invariant):** **Missing or unavailable attendance data must NEVER be converted into `0`.** Keep `API_UNAVAILABLE`, `MISSING`, and `DELAYED` distinct and exclude `null` units from sums/denominators.
+- **Testing Approach:** Mock HTTP adapter tests (200 partial/missing, 429 retry, timeout, status `0` offline, and `SEC-11` secret redaction).
+
+### 7.3 Proposed Bank Data API Contract (`UQ-08`)
+- **Purpose:** Fetch PACS-linked bank account status for comparison (`FR-043`–`FR-049`).
+- **Provider / Ownership:** Partner Cooperative Bank(s) / Department Data Feed *(pending `UQ-08`)*.
+- **Auth Method:** Proposed mTLS / signed OAuth2 token or SFTP/encrypted CSV import fallback (`UI-BNK-04`).
+- **Request / Response Format:** Proposed `POST /bank-status/batch` with hashed/masked references returning `{ pacsCode, accountMasked, bankStatus: "ACTIVE"|"INACTIVE"|"FROZEN"|"NOT_FOUND" }`.
+- **Failure & Fallback:** Fall back to authorized manual CSV/Excel comparison import (`UI-BNK-04`). **Never auto-mutate `pacs.status` or `bank_accounts.status`**.
+- **Testing Approach:** Adapter contract tests verifying `MATCHED`/`MISMATCH`/`MISSING_BANK_RECORD` classification, masked logging, and zero status auto-mutation.
+
+### 7.4 Proposed Email / SMS Gateway Contract (`UQ-09`)
+- **Purpose:** Dispatch password setup/reset links (`FR-077`, `SEC-10`) and alert notifications (`FR-022`–`026`).
+- **Provider / Ownership:** Approved Government/Enterprise Email (SMTP/SES) & SMS Gateway *(pending `UQ-09`)*.
+- **Auth Method:** API key / SMTP TLS credentials from secret manager.
+- **Request / Response Format:** Internal `IEmailSmsAdapter.send({ channel, to, templateId, variables })` → `{ messageId, status }`.
+- **Failure & Fallback:** In-app notifications remain active; admin copy-once setup link fallback when messaging is disabled (`SEC-10`). Log delivery status in `notifications` without logging OTPs/reset tokens.
+- **Testing Approach:** Stub adapter unit tests verifying anti-enumeration, template sanitization, and retry on `5xx`.
+
+---
+
+## 8. Development Standards, CI & Environment Rules (`DEV-01`–`DEV-03`)
+
+### 8.1 Phase Dependency DAG (`DEV-01`)
+`P1 (Approvals & SRS Sign-off)` → `P2 (Prototype Sign-off)` → `P3 (MongoDB Atlas + Mongoose Schemas)` → `P4 (Auth, RBAC, Masters, Audit)` → parallel tracks:
+- `P5 (Uploads + Complaints)` → `P6 (Solutions + Notifications)` → `P7 (Dashboards + Reports)`
+- `P9 (PACS/Bank + Loans — after UQ-08/10)` & `P10 (Assets + Files)` *(parallel after P4)*
+- `P8 (Attendance Sync — blocked on UQ-07)` → `P11 (Security & UAT)` → `P12 (Prod Deployment)`
+
+### 8.2 Backend Technology & Shift-Left Testing Gates (`DEV-02`)
+- **Stack:** Node.js LTS + Express.js + **TypeScript** (`strict: true`) + **MongoDB Atlas** + **Mongoose** + **Zod** + **Pino**.
+- **Mandatory Gates (P4–P10):** Every module PR must include (1) Zod validation unit tests, (2) MongoDB integration tests, (3) **Cross-scope negative RBAC tests** (District A→B, PACS A→B, Society A→B, `ECOURSE_USER`→operational APIs, empty `CUSTOM` fail-closed), and (4) `npm run typecheck && npm test && npm run build`.
+
+### 8.3 Environment Promotion, Configuration & Seeding (`DEV-03`)
+- **Environments:** `local dev` (Atlas M0 / local replica set) → `staging` (M10+) → `UAT` (M10+) → `production` (M10+ + VPC peering + PITR).
+- **Required Env Vars (Zod-validated at boot, fail-fast):** `NODE_ENV`, `PORT`, `MONGODB_URI`, `JWT_ACCESS_SECRET`, `COOKIE_SIGNING_SECRET`, `BANK_DEK_KEY_V1`, `BANK_HMAC_PEPPER_V1`, `S3_BUCKET`, `S3_REGION`, `CORS_ALLOWED_ORIGINS`, `TRUST_PROXY`.
+- **Idempotent Seeding Rule:** Seed **only** system metadata (`permissions`, official 7 `roles`, default `system_settings`, initial bootstrap `CENTRAL_ADMIN` setup token). **Zero hardcoded Districts, Societies, PACS, Departments, or Loan Types.**
+- **Role Governance:** Keep the exact **7 official SRS roles**. `OPERATOR_PREVIEW` remains strictly provisional until stakeholders map it to an official role or reject it.

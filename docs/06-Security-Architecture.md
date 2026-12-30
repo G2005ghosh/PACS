@@ -88,3 +88,91 @@ requestId -> helmet -> cors -> rateLimit -> authenticate -> checkSessionActive -
   - Automated RBAC & cross-jurisdiction negative test suite (District A user tries reading District B IDs; PACS A tries editing PACS B; e-Course user tries `/api/v1/complaints`).
   - OWASP ZAP baseline/full scan on staging environment.
   - Penetration test sign-off prior to production go-live.
+
+
+---
+
+## 8. Pre-Coding Security Specifications (`SEC-05` through `SEC-11`)
+
+### `SEC-05` — Double-Submit CSRF Protection
+1. **Security Objective:** Prevent cross-site request forgery on cookie-authenticated endpoints.
+2. **Threat / Risk:** Malicious third-party sites triggering `POST /auth/refresh`, `POST /auth/logout`, or auth state mutations using ambient `HttpOnly` refresh cookies.
+3. **Exact Implementation Rules:** `GET /api/v1/auth/csrf` sets a 256-bit CSPRNG `csrf_token` cookie (`SameSite=Strict`, `Secure`, `Path=/`) and returns `{ csrfToken }`. All cookie-authenticated state-changing endpoints (`POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `POST /auth/password/reset`) must compare `req.headers['x-csrf-token']` against `req.cookies.csrf_token` using constant-time `crypto.timingSafeEqual` AND verify `Origin`/`Referer` against the configured frontend origin allowlist.
+4. **Validation Requirements:** Reject missing, malformed, or mismatched `X-CSRF-Token` headers or untrusted `Origin` headers.
+5. **Error Handling:** Return `403` `{ code: "CSRF_INVALID" }`.
+6. **Audit Requirements:** Log `CSRF_VALIDATION_FAILED` in `audit_logs` with `outcome: "DENIED"`, `requestId`, and `ipAddress` (never log token values).
+7. **Positive Tests:** Bootstrap via `GET /auth/csrf` → echo `X-CSRF-Token` on `POST /auth/refresh` succeeds (`200`).
+8. **Negative Tests:** Missing header, tampered token, or cross-origin `Origin: https://evil.example` rejected (`403 CSRF_INVALID`).
+9. **Acceptance Criteria:** 100% of cookie-authenticated mutating endpoints fail closed without a matching constant-time CSRF token and valid origin.
+
+### `SEC-06` — Dual-Key Login Brute-Force & Lockout DoS Protection
+1. **Security Objective:** Block credential stuffing and brute-force attacks without allowing an attacker to permanently lock out `CENTRAL_ADMIN` by username alone.
+2. **Threat / Risk:** Account enumeration, password guessing, or targeted lockout DoS against administrative accounts.
+3. **Exact Implementation Rules:** Track failed attempts by `(normalizedLoginId, clientIp)` AND independently by `clientIp`. After 5 consecutive failures on `(loginId, IP)`, enforce a 15-minute block **scoped to that `(loginId, IP)` pair** with progressive delay. If 20+ distributed failures hit one `loginId` across distinct IPs, emit a `HIGH` security alert to `CENTRAL_ADMIN` without bricking the account globally. Perform dummy Argon2id verification on unknown `loginId`s.
+4. **Validation Requirements:** Normalize `loginId` (`trim().toLowerCase()`); require non-empty `loginId` and `password` via Zod.
+5. **Error Handling:** Always return uniform `401 AUTH_INVALID_CREDENTIALS` on bad password/unknown user; return `429 RATE_LIMITED` / `423 ACCOUNT_LOCKED` with `Retry-After` only on threshold breach.
+6. **Audit Requirements:** Log `LOGIN_FAILED` and `ACCOUNT_LOCKED` (`outcome: "DENIED"`) without storing plaintext passwords or hashes.
+7. **Positive Tests:** Valid credentials from non-locked IP succeed (`200`); counters reset on success.
+8. **Negative Tests:** 5 failures from IP-A lock `(loginId, IP-A)` (`423`/`429`), while valid login for `admin.demo` from trusted IP-B still succeeds; unknown `loginId` returns identical `401` timing.
+9. **Acceptance Criteria:** Zero username enumeration leaks and zero single-IP DoS lockouts of global admin accounts.
+
+### `SEC-07` — Sensitive Bank Data Protection, Reveal Controls & MFA Policy
+1. **Security Objective:** Protect financial account numbers at rest, in transit, in logs, and during authorized unmasking.
+2. **Threat / Risk:** Plaintext account leakage via DB dump, API over-sharing, exports, or unauthorized insider viewing.
+3. **Exact Implementation Rules:** Encrypt using `SEC-01` (AES-256-GCM + unique 12-byte CSPRNG `iv` + AAD `{ recordId, ownerType, pacsId|societyId }` + `keyVersion`) + HMAC-SHA256 blind index (`accountNumberHash`) with startup entropy check. Default projections return `accountNumberMasked` only. `POST /api/v1/bank-accounts/:id/reveal` requires `bank_accounts:reveal_sensitive` (restricted to `CENTRAL_ADMIN` until `UQ-10` approves otherwise), mandatory non-empty `reason` (>=10 chars), step-up MFA verification (pending `UQ-10` policy), `Cache-Control: no-store`, and dual-scope verification.
+4. **Validation Requirements:** Zod validates `reason` length and `ObjectId`; `$jsonSchema` (`PRM-04`) enforces non-null `pacsId`/`societyId`.
+5. **Error Handling:** `403 FORBIDDEN` if unauthorized or MFA missing; `400 VALIDATION_ERROR` if reason omitted; `429` if reveal rate exceeded.
+6. **Audit Requirements:** Write immutable `audit_logs` + `bank_account_history` entries (`action: "BANK_ACCOUNT_REVEALED"`, `reason`, `requestId`) **without** logging plaintext account digits.
+7. **Positive Tests:** Authorized admin with valid MFA + reason receives plaintext once with `Cache-Control: no-store` and audit trail entry.
+8. **Negative Tests:** `PACS_USER`, `DISTRICT_USER`, or `CENTRAL_ADMIN` without `reason` or cross-scope `id` receives `403`/`400`.
+9. **Acceptance Criteria:** Zero plaintext or encrypted ciphertext fields appear in list APIs, exports, or logs.
+
+### `SEC-08` — File Upload Validation & ZIP-Bomb Protection
+1. **Security Objective:** Prevent malware, stored XSS, XXE, path traversal, and denial-of-service via uploaded `.xlsx`/`.csv` or attachments.
+2. **Threat / Risk:** ZIP bombs expanding gigabytes in memory, macro/XXE payloads, MIME spoofing, or direct web-root execution.
+3. **Exact Implementation Rules:** Validate extension (`.xlsx`, `.xls`, `.csv`, `.pdf`, `.png`, `.jpg`), MIME type, AND magic bytes (`PK\x03\x04` for `.xlsx`). Enforce configurable caps: max compressed size `10 MB`, max uncompressed ZIP size `50 MB`, max compression ratio `100:1`, max archive entries `100`, max parsed rows `50,000`, worker parse timeout `30s`, macros & XXE disabled. Store outside web root / private S3 (`ADR-03`) under UUID `storageKey` with SHA-256 hash and `scanStatus: PENDING → CLEAN | INFECTED`; enforce `SEC-03` download gate.
+4. **Validation Requirements:** Reject mismatched magic bytes, ratio > `100:1`, or oversized streams before full extraction.
+5. **Error Handling:** `413 PAYLOAD_TOO_LARGE`, `415 UNSUPPORTED_MEDIA_TYPE`, `422 VALIDATION_ERROR`, `423 LOCKED_SCAN_PENDING` on download before `CLEAN`.
+6. **Audit Requirements:** Log upload creation, validation summary, malware detection (`INFECTED`), and authorized attachment downloads.
+7. **Positive Tests:** Valid `.xlsx` under limits parses in worker, transitions `PENDING → CLEAN`, and downloads via `GET /attachments/:id/download`.
+8. **Negative Tests:** Spoofed `.exe` renamed `.xlsx`, ZIP bomb (`>100:1` ratio), XXE payload, or download while `PENDING`/`INFECTED` all fail closed (`415`/`422`/`423`).
+9. **Acceptance Criteria:** Worker memory/CPU bounded; zero unverified files downloadable.
+
+### `SEC-09` — Tiered API Rate Limiting
+1. **Security Objective:** Protect auth, upload, export, and reveal endpoints against abuse and resource exhaustion.
+2. **Threat / Risk:** Automated scraping, export flooding, or brute-force attacks saturating Express/Atlas.
+3. **Exact Implementation Rules:** Configure `trust proxy: 1` behind TLS proxy with MongoDB-backed (or shared) limiter:
+   - `POST /auth/login`: `10 req / 15 min` (`IP + loginId`)
+   - `POST /auth/forgot-password`: `5 req / 1 hr` (`IP + loginId`)
+   - `POST /auth/refresh`: `30 req / 15 min` (`sessionId / IP`)
+   - `POST /bank-accounts/:id/reveal`: `10 req / 15 min` (`userId`)
+   - `POST /uploads`, `/uploads/:id/reupload`, `POST /reports/export`: `10 req / 15 min` (`userId`)
+   - Global `/api/v1/*`: `120 req / 1 min` (`userId` or `IP`).
+4. **Validation Requirements:** Validate trusted proxy headers so `X-Forwarded-For` cannot be spoofed.
+5. **Error Handling:** `429 RATE_LIMITED` with standard `Retry-After` header.
+6. **Audit Requirements:** Emit `RATE_LIMIT_EXCEEDED` security event on auth/reveal bursts.
+7. **Positive Tests:** Normal operational burst below threshold succeeds (`200`).
+8. **Negative Tests:** 11th login or reveal attempt within 15 min returns `429` with `Retry-After`.
+9. **Acceptance Criteria:** All 6 endpoint tiers enforce exact thresholds and return `429`.
+
+### `SEC-10` — User Creation, Password Setup & Account Activation
+1. **Security Objective:** Eliminate shared/hardcoded initial passwords when admins provision new accounts.
+2. **Threat / Risk:** Leaked default passwords (`Admin@123`) or unrevoked sessions after admin password resets.
+3. **Exact Implementation Rules:** Admin creates user with `status: ACTIVE` and **no reusable password**; backend issues a single-use 256-bit setup token (SHA-256 hashed in `password_reset_tokens` with `DB-10` forensic metadata, TTL `24h`) sent via approved Email/SMS (`UQ-09`) or shown **once** in a copy-once admin modal fallback. First-time setup enforces complexity + `passwordHistory` (`DB-02`). Admin password reset increments `tokenVersion++` (`DB-03`), revokes `sessions`, and sets `mustChangePassword: true`.
+4. **Validation Requirements:** Enforce 10+ chars (mixed case, digit, symbol) and reject last-5 password reuse.
+5. **Error Handling:** Expired/reused token returns `400 AUTH_TOKEN_INVALID_OR_EXPIRED`.
+6. **Audit Requirements:** Log `USER_CREATED`, `SETUP_LINK_ISSUED`, `PASSWORD_SET`, and `ADMIN_PASSWORD_RESET` without logging tokens or passwords.
+7. **Positive Tests:** New user activates via single-use link, sets compliant password, and logs in (`200`).
+8. **Negative Tests:** Reusing setup token, expired token (>24h), or weak/reused password rejected (`400`/`422`).
+9. **Acceptance Criteria:** Zero hardcoded or shared initial passwords exist anywhere in code or seeds.
+
+### `SEC-11` — API Log & External Payload Sanitization
+1. **Security Objective:** Prevent upstream API credentials, tokens, or raw HTML/stack traces from leaking into `api_logs` or `attendance.rawPayload`.
+2. **Threat / Risk:** External Attendance (`UQ-07`), Bank (`UQ-08`), or Email/SMS (`UQ-09`) errors echoing `Authorization` headers, API keys, or PII into MongoDB logs.
+3. **Exact Implementation Rules:** Pass all outbound request summaries and inbound error/payload snapshots through a strict allowlist sanitizer before writing `api_logs` or `attendance`: strip `Authorization`, `Cookie`, `Set-Cookie`, `X-API-Key`, `password`, `token`, `secret`, `accountNumber`; strip stack traces/raw HTML; truncate `errorMessage` to `1000` chars; store structured error code, HTTP status, `requestId`, and record counts only.
+4. **Validation Requirements:** Reject/scrub non-plain-object keys starting with `$` or containing `.`.
+5. **Error Handling:** Upstream failures map to internal `502`/`503` or retryable job states without returning raw upstream bodies to browser clients.
+6. **Audit Requirements:** Log failed external syncs and manual retries in `api_logs` + `audit_logs`.
+7. **Positive Tests:** Successful Attendance/Bank sync logs sanitized counts and `requestId`.
+8. **Negative Tests:** Simulated upstream 500 echoing `Bearer sk_live_secret` + HTML stack trace stores `[REDACTED]` and truncated message in `api_logs`.
+9. **Acceptance Criteria:** Automated redaction tests verify zero secrets, cookies, or stack traces persist in `api_logs` or `attendance.rawPayload`.

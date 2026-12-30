@@ -251,22 +251,22 @@ Every module is complete **only** when it passes functional, integration, securi
 
 ---
 
-## 7. Explicit Assumptions, Gaps & Unresolved Questions
+## 7. Explicit Assumptions, Gaps & Unresolved Questions (`PENDING APPROVAL`)
 
-These items are **NOT** defined in the SRS and must **NOT** be guessed or hardcoded during development:
+These items are **NOT** defined in the SRS and must **NOT** be guessed or hardcoded during development. Every item below carries a **recommended solution** for stakeholder sign-off; **none are approved yet**:
 
-| ID | Category | Issue / Missing Rule | Impacted Area | Needed Approval From |
-|---|---|---|---|---|
-| UQ-01 | Hierarchy | Exact reporting lines and permissions of **CEO / DRCs** (all districts vs. assigned district/society? Can they approve/verify or read-only?) | RBAC, Dashboards | Department / Nodal Officer |
-| UQ-02 | Module Gap | **e-Course users** appear in §2.1/§2.2, but **no e-Course functional module or FRs** exist in §3 or §6 | RBAC, Dashboard, DB | Department / PM |
-| UQ-03 | Data Model | SRS §6 specifies a "normalized relational database structure", whereas target stack is **MongoDB Atlas** | Database Architecture | Technical Lead / PM |
-| UQ-04 | Workflows | Exact **SLA / overdue thresholds** for Complaints (`FR-015`), Files (`FR-072`), and Attendance delay (`FR-039`) | Workflows, Notifications | Department |
-| UQ-05 | Workflows | Exact **escalation hierarchy** and auto-escalation vs. manual escalation rules for complaints (`FR-016`) | Complaints, Notifications | Department |
-| UQ-06 | Uploads | Exact **Excel/CSV column templates** and duplicate-matching keys for each uploadable entity (`FR-001`–`FR-006`) | Data Upload | Department |
-| UQ-07 | API | **Attendance API** docs, endpoint URL, auth mechanism, sync frequency, and JSON payload schema (`FR-035`) | Attendance Module | Attendance Provider |
-| UQ-08 | API | **Bank Data/API** availability vs. manual/file-based import fallback (`FR-043`, §8) | PACS/Bank Comparison | Bank / Department |
-| UQ-09 | Integrations | Approved **Email service** and **SMS gateway** providers & templates (or in-app only for v1) | Notifications | PM / IT |
-| UQ-10 | Security | Which roles (if any) may view **unmasked full bank account numbers**, and whether reveal requires reason/MFA (`FR-052`, §3.8) | Security, Bank Module | Department / Security |
-| UQ-11 | Master Data | Initial authoritative lists/codes for Districts, Societies, PACS, Departments, and Loan Types | Seed/Import, Reports | Department |
-| UQ-12 | Scale/NFR | Expected user count, concurrent sessions, record volume, retention period, and RPO/RTO targets (§5.2, §5.3) | Atlas Tier, Infra | PM / IT |
-| UQ-13 | Reports | Exact official PDF/Excel report column layouts, branding/headers, and financial year definition (`FR-084`) | Reporting | Department |
+| ID | Issue / Unresolved Gap | Affected Modules & FRs | Risk if Unresolved | Recommended Solution & Rationale | Approval Owner | Blocked Until Approved |
+|---|---|---|---|---|---|---|
+| **UQ-01** | Exact jurisdiction, approval rights & Audit Log visibility for **CEO / DRCs** (`CNF-03`) | RBAC, Dashboard 3, Complaints, Files, Audit (`FR-027`, `067`–`070`, `080`) | Over-privileged cross-district access or blocked operational approvals | Scope `CEO_DRC` to assigned District/Society; keep `audit:view` restricted to `CENTRAL_ADMIN` initially (least privilege) | Dept / Nodal Officer | Final `CEO_DRC` role seed & `audit_logs` / `files:approve` grants |
+| **UQ-02** | **e-Course users** appear in §2.1–§2.2, but zero functional requirements/schema exist in §3 or §6 | RBAC, Dashboard 6, `ecourse_enrollments` (`ADR-05`) | Inventing unapproved LMS features | Defer functional e-Course module (`ADR-05`); keep `COURSE_ONLY` fail-closed isolation (`PRM-03`) | Dept / PM | Any e-Course APIs, collections, or course UI |
+| **UQ-03** | SRS §6 mandates a **normalized relational DB**, whereas target stack is **MongoDB Atlas** (`ADR-01`) | All backend models & transactions (`docs/04`, `19`) | Architectural non-compliance & missing FK safeguards | Approve **MongoDB Atlas** (`M10+`, TypeScript/Mongoose) with formal SRS §6 deviation waiver + service-layer FK checks (`DB-04`–`06`) | PM / Dept / Tech Lead | All Phase 3+ backend schema & Mongoose coding |
+| **UQ-04** | Exact **SLA / overdue thresholds** for Complaints, Files, and Attendance delay | Complaints (`FR-015`), Files (`FR-072`), Attendance (`FR-039`), Notifications (`FR-024`) | Arbitrary overdue flags & reminder spam | Store configurable SLA days/hours in `system_settings` (defaults e.g. 7d complaint / 5d file / 4h attendance delay) | Department | Final production reminder job thresholds |
+| **UQ-05** | Exact **complaint escalation hierarchy** & auto- vs. manual escalation rules | Complaints (`FR-016`), Notifications (`FR-022`–`025`) | Dead-end escalations or wrong officer routing | Support manual escalation + optional rule-driven escalation via `system_settings` | Department | Auto-escalation worker rules |
+| **UQ-06** | Official **Excel/CSV column templates** & duplicate-matching keys per entity | Data Upload (`FR-001`–`006`) | Rejected imports or duplicate PACS/account rows | Define data-driven template registry & composite duplicate keys (e.g. `pacsCode`, `accountNumberHash + ifscCode`) | Department | Production `.xlsx`/`.csv` import parser rules |
+| **UQ-07** | **Attendance API** docs, endpoint, auth, sync cadence & payload schema | Attendance (`FR-035`–`041`), `attendance`, `api_logs` | Broken sync or false `0%` attendance metrics | Use proposed adapter interface (`07`); keep missing/unavailable units as `API N/A` (never `0`) | Attendance Provider | Phase 8 live Attendance sync implementation |
+| **UQ-08** | **Bank Data/API** availability vs. manual/file import fallback | PACS & Bank (`FR-043`–`049`), Loans & Banks (`FR-052`) | Blocked bank reconciliation | Use proposed Bank API adapter + authorized manual CSV/Excel import fallback (`UI-BNK-04`), never auto-mutating status | Bank / Department | Phase 9 live Bank API integration |
+| **UQ-09** | Approved **Email service** and **SMS gateway** providers & templates | Notifications (`FR-022`–`026`), Auth Reset (`FR-077`) | Unreachable external alerts & password-reset links | Launch with In-App notifications + pluggable `EmailSmsAdapter` (`07`); single-use copy-once setup link fallback (`SEC-10`) | PM / IT | Live Email/SMS dispatch |
+| **UQ-10** | Roles authorized to **unmask full bank account numbers** & mandatory **MFA** policy | Bank Accounts (`FR-052`, §3.8), Security (`SEC-07`) | Unauthorized plaintext financial data exposure | Restrict `bank_accounts:reveal_sensitive` to `CENTRAL_ADMIN` only, requiring non-empty reason + step-up MFA + audit log | Dept / Security | Enabling `POST /bank-accounts/:id/reveal` |
+| **UQ-11** | Initial authoritative lists/codes for Districts, Societies, PACS, Departments, Loan Types | Masters (`FR-082`), all scoped modules | Hardcoded or inconsistent master codes | Zero hardcoding; import official CSV/JSON master lists via Admin UI/CLI seed after sign-off | Department | Production master data import |
+| **UQ-12** | Expected user count, concurrent sessions, volume, **retention period & RPO/RTO** | Atlas Tier (`ADR-02`), Backups (`§5.3`), Audit retention (`DB-11`) | Under-provisioned DB or non-compliant retention | Provision Atlas **M10+** for staging/prod (PITR + VPC peering) with 7-year audit cold-archival default | PM / IT | Production Atlas cluster provisioning |
+| **UQ-13** | Official **PDF/Excel report layouts**, branding & **financial year** definition | Reports (`FR-029`–`034`, `079`, `084`) | Unusable official printouts | Configurable `reporting.financialYearStartMonth` (default Apr–Mar) + standard tabular/summary templates | Department | Final PDF/Excel report template freeze |

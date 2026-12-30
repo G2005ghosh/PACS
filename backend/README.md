@@ -7,8 +7,8 @@
 
 ## 1. Planned Architecture (From Approved-Pending Docs `00`–`10`)
 
-- **Runtime & Framework:** Node.js + Express.js (Modular Monolith)
-- **Database (Pending `ADR-01`):** MongoDB Atlas (Replica Set, M10+ recommended for staging/prod — `ADR-02`)
+- **Runtime & Framework:** Node.js + Express.js + **TypeScript** (Modular Monolith)
+- **Database (Pending `ADR-01` SRS §6 Waiver):** MongoDB Atlas + **Mongoose** (Replica Set, M10+ recommended for staging/prod — `ADR-02`)
 - **Validation:** Zod request schemas on `body`, `query`, and `params`
 - **Authentication & Authorization:**
   - Argon2id password hashing + `passwordHistory` (last 5) + `tokenVersion` revocation

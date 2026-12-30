@@ -55,3 +55,17 @@
 - **`UQ-10`**: Who may unmask full bank account numbers & MFA requirement.
 - **`UQ-11`**: Authoritative master data lists (Districts, Societies, PACS, Departments, Loan Types).
 - **`UQ-13`**: Official report formats, branding & financial year definition.
+
+
+---
+
+## Batch 3 — Pre-Backend Technical Specification & ADR-01 Resolution (2026-12-30)
+
+| Audit / Spec ID | Severity | Affected Document(s) | Correction Applied | Original SRS Requirement Preserved? |
+|---|---|---|---|---|
+| **ADR-01 (`UQ-03`, `CNF-01`)** | **High** | `00`, `01`, `04`, `19`, `backend/README.md` | Updated to reflect owner's **MongoDB Atlas** selection (`Node.js` + `Express` + `TypeScript` + `Mongoose`) with formal SRS §6 relational-DB deviation/waiver request. Status remains **`PROPOSED — NOT APPROVED`** until formal sign-off. | Yes (SRS §6 deviation explicitly documented) |
+| **DB-04, DB-05, DB-06, DB-07, DB-09, DB-10, REQ-04** | Medium/Low | `04` | Added master soft-delete child-ref guard matrix (`DB-04`), multi-document ACID TX catalogue (`DB-05`), `$jsonSchema` definitions (`DB-06`), `bank_accounts` search indexes (`DB-07`), `pacs_bank_status_history` (`DB-09`), `bank_account_history` (`REQ-04`), and `password_reset_tokens` forensic metadata (`DB-10`). | Yes (SRS §3.8, §6, §9) |
+| **SEC-05 through SEC-11** | Medium | `06` | Completed full 9-part security specs for CSRF (`SEC-05`), `(loginId, IP)` brute-force lockout (`SEC-06`), bank reveal & MFA (`SEC-07`), `.xlsx` & ZIP-bomb guards (`SEC-08`), tiered rate limits (`SEC-09`), setup links (`SEC-10`), and `api_logs` redaction (`SEC-11`). | Yes (`FR-001`–`003`, `035`, `052`, `075`–`085`) |
+| **API-03, API-04, API-05, `UQ-07`–`09`, `REQ-06`/`07`** | Medium/Low | `07` | Added pagination ceiling (`API-03`), canonical error code enum (`API-04`), external resilience & proposed Attendance/Bank/Email-SMS contracts (`API-05`, preserving `API N/A` never-`0`), `FR-084` presets (`REQ-06`), and `FR-021` invariant (`REQ-07`). | Yes (`FR-021`, `035`–`049`, `084`) |
+| **DEV-01, DEV-02, DEV-03, CNF-06, CNF-07, PRM-07** | Medium/Low | `02`, `07`, `08` | Bound `/dashboard/central` to `dashboard:view_central` (`CNF-06`), aligned `solutions.responsibleOfficerId` (`CNF-07`), added `CEO_DRC` user directory projection (`PRM-07`), phase DAG (`DEV-01`), shift-left RBAC test gates (`DEV-02`), and TypeScript/Mongoose/env standards (`DEV-03`). | Yes (SRS §2.2, §10–§12) |
+| **Stakeholder Approval Register** | Governance | `00`, `01` | Consolidated `ADR-01`–`06`, `UQ-01`–`13`, `PRM-05`/`07`, `CNF-04`, and `OPERATOR_PREVIEW`/`/login` role selector with explicit `PENDING APPROVAL` status. | Yes (no approvals fabricated) |

@@ -112,8 +112,8 @@ erDiagram
   - *Indexes:* Partial unique `{ loginId: 1 }` (`isDeleted: false`), Partial unique `{ email: 1 }` (`isDeleted: false, email: { $type: "string" }`), `{ roleCode: 1, status: 1 }`, `{ "scope.districtId": 1, "scope.societyId": 1, "scope.pacsId": 1, "scope.departmentId": 1 }`.
 - **`sessions`**: `_id`, `userId`, `refreshTokenHash` (SHA-256 unique), `tokenFamilyId`, `ipAddress`, `userAgent`, `createdAt`, `lastActivityAt`, `expiresAt`, `revokedAt`, `revokedReason`.  
   - *Indexes:* Unique `{ refreshTokenHash: 1 }`, `{ userId: 1, revokedAt: 1 }`, TTL `{ expiresAt: 1 }` (`expireAfterSeconds: 0`).
-- **`password_reset_tokens`**: `_id`, `userId`, `tokenHash` (unique), `expiresAt`, `usedAt`, `createdAt`.  
-  - *Indexes:* Unique `{ tokenHash: 1 }`, TTL `{ expiresAt: 1 }` (`expireAfterSeconds: 0`).
+- **`password_reset_tokens`**: `_id`, `userId`, `tokenHash` (unique SHA-256), **`ipAddress`** (`DB-10`), **`requestedBy`** (`SELF|ADMIN_ID` — `DB-10`), **`channel`** (`EMAIL|SMS|COPY_ONCE_FALLBACK` — `DB-10`), `expiresAt`, `usedAt`, `createdAt`.  
+  - *Indexes:* Unique `{ tokenHash: 1 }`, `{ userId: 1, createdAt: -1 }`, TTL `{ expiresAt: 1 }` (`expireAfterSeconds: 0`).
 
 ### 4.2 Organizational & Master Collections (No Hardcoding)
 - **`districts`**: `_id`, `code` (unique partial uppercase), `name`, `stateCode`, `status` (`ACTIVE|INACTIVE`), audit & concurrency fields.  
@@ -130,11 +130,15 @@ erDiagram
 
 ### 4.3 Banking & Comparison Collections (Sensitive Data)
 - **`bank_accounts`**: `_id`, `ownerType` (`PACS|SOCIETY|OTHER`), `pacsId` (**scope**, **required non-null when `ownerType === "PACS"`** — `PRM-04`), `societyId` (**scope**, **required non-null when `ownerType === "SOCIETY"` or `"PACS"`**), `districtId` (**scope**, required for `PACS`/`SOCIETY`), `loanTypeId` (`ObjectId -> loan_types`, nullable), `bankName`, `branchName`, `ifscCode`, `accountHolderName`, **`accountNumberEncrypted`** (AES-256-GCM `{ ciphertext, iv (12-byte CSPRNG), authTag (16-byte), keyVersion, aadRef }` — `SEC-01`), **`accountNumberLast4`** (string), **`accountNumberMasked`** (string, e.g., `XXXX-XXXX-4821`), **`accountNumberHash`** (HMAC-SHA256 blind index for duplicate check/exact lookup), `accountType`, `status` (`ACTIVE|INACTIVE|FROZEN|CLOSED|UNKNOWN`), `source` (`MANUAL|UPLOAD|API`), audit & concurrency fields.  
-  - *Indexes:* Partial unique `{ accountNumberHash: 1, ifscCode: 1 }` (`isDeleted: false`), `{ ownerType: 1, districtId: 1, societyId: 1, pacsId: 1 }`, `{ loanTypeId: 1, status: 1 }`.
+  - *Indexes:* Partial unique `{ accountNumberHash: 1, ifscCode: 1 }` (`isDeleted: false`), `{ ownerType: 1, districtId: 1, societyId: 1, pacsId: 1 }`, `{ loanTypeId: 1, status: 1 }`, **search indexes (`DB-07`):** `{ bankName: 1, branchName: 1 }`, `{ ifscCode: 1 }`, `{ accountHolderName: 1 }`, Text `{ bankName: "text", branchName: "text", accountHolderName: "text", ifscCode: "text" }`.
   - *Note:* `accountNumberEncrypted` is excluded by default from all API projections and exports; decrypted only in the dedicated audited reveal endpoint.
-- **`pacs_bank_status`**: `_id`, `comparisonBatchId`, `comparedAt`, `districtId` (**scope**), `societyId` (**scope**), `pacsId` (**scope**), `bankAccountId` (nullable), `pacsStatusSnapshot`, `bankStatusSnapshot`, `comparisonResult` (`MATCHED|MISMATCH|MISSING_BANK_RECORD|MISSING_PACS_RECORD`), `verificationStatus` (`PENDING|VERIFIED|REJECTED|NEEDS_ACTION`), `verifiedBy`, `verifiedAt`, `remarks`, `history` (`[{ action, status, remarks, by, at }]` — bounded verification events only), audit fields.  
+- **`bank_account_history`** *(Append-Only — `REQ-04`, `SEC-02`)*: `_id`, `bankAccountId` (`ObjectId -> bank_accounts`), `action` (`CREATED|UPDATED|STATUS_CHANGED|REVEALED`), `changedFields` (`[String]`), `previousMasked` (redacted), `updatedMasked` (redacted), `reason`, `actorId`, `actorRole`, `createdAt`.
+  - *Indexes:* `{ bankAccountId: 1, createdAt: -1 }`.
+- **`pacs_bank_status`**: `_id`, `comparisonBatchId`, `comparedAt`, `districtId` (**scope**), `societyId` (**scope**), `pacsId` (**scope**), `bankAccountId` (nullable), `pacsStatusSnapshot`, `bankStatusSnapshot`, `comparisonResult` (`MATCHED|MISMATCH|MISSING_BANK_RECORD|MISSING_PACS_RECORD`), `verificationStatus` (`PENDING|VERIFIED|REJECTED|NEEDS_ACTION`), `verifiedBy`, `verifiedAt`, `remarks`, audit fields.  
   - *Indexes:* `{ districtId: 1, comparisonResult: 1, verificationStatus: 1 }`, `{ pacsId: 1, comparedAt: -1 }`.
   - *Rule:* Never auto-updates `pacs.status` or `bank_accounts.status`!
+- **`pacs_bank_status_history`** *(Append-Only — `DB-09`, `SEC-02`)*: `_id`, `pacsBankStatusId` (`ObjectId -> pacs_bank_status`), `pacsId`, `action` (`COMPARED|VERIFIED|REJECTED|NEEDS_ACTION`), `previousVerificationStatus`, `newVerificationStatus`, `remarks`, `actorId`, `actorRole`, `createdAt`.
+  - *Indexes:* `{ pacsBankStatusId: 1, createdAt: -1 }`, `{ pacsId: 1, createdAt: -1 }`.
 
 ### 4.4 Data Upload & Attachments
 - **`data_uploads`**: `_id`, `uploadRef` (unique), `entityType` (enum: configured upload template keys), `fileName`, `attachmentId`, `districtId` (**scope**), `societyId` (**scope**), `pacsId` (**scope**), `uploadedBy`, `uploadedAt`, `status` (`QUEUED|VALIDATING|COMPLETED|PARTIAL|FAILED`), `summary` (`{ totalRows, successRows, rejectedRows, duplicateRows, failedRows }`), `parentUploadId` (for re-upload lineage), audit fields.  
@@ -177,33 +181,125 @@ erDiagram
 - **`system_settings`**: `_id`, `key` (unique, e.g. `session.inactivityTimeoutMinutes`, `reporting.currentPeriod`, `sla.complaintDays`), `value` (Mixed), `description`, `isPublic` (`Boolean`), `updatedBy`, `updatedAt`.
 - **`audit_logs`** *(Append-Only, Immutable — `SEC-02`)*: `_id`, `actorUserId`, `actorLoginId`, `actorRole`, `action`, `module`, `recordRef`, `recordId`, `districtId`, `societyId`, `pacsId`, `previousValue` (Mixed — redacted of secrets/full bank numbers), `updatedValue` (Mixed — redacted), `outcome` (`SUCCESS|DENIED|FAILED`), `reason`, `ipAddress`, `userAgent`, `requestId`, `createdAt`.  
   - *Indexes:* `{ createdAt: -1 }`, `{ module: 1, recordRef: 1, createdAt: -1 }`, `{ actorUserId: 1, createdAt: -1 }`, `{ outcome: 1, createdAt: -1 }`.
-  - *Atlas Role Enforcement (`SEC-02`):* Application connects with a **custom MongoDB Atlas role** granting **`find` + `insert` ONLY** (no `update`, `remove`, or `dropCollection`) on `audit_logs`, `complaint_history`, `asset_movements`, and `file_movements`, while granting normal CRUD on operational collections.
+  - *Atlas Role Enforcement (`SEC-02`):* Application connects with a **custom MongoDB Atlas role** granting **`find` + `insert` ONLY** (no `update`, `remove`, or `dropCollection`) on `audit_logs`, `complaint_history`, `asset_movements`, `file_movements`, `bank_account_history`, and `pacs_bank_status_history`, while granting normal CRUD on operational collections.
 - **`counters`**: `_id` (string sequence name, e.g., `complaint_2026`), `seq` (`Int64`).
 
 ---
 
-## 5. Sample MongoDB `$jsonSchema` Validation Rule (Complaints)
+## 4.9 Data Integrity, Soft-Delete Rules, Transactions & Retention (`DB-04`, `DB-05`, `DB-11`)
+
+### Master Deletion & Relationship Integrity Matrix (`DB-04`)
+Because MongoDB has no native foreign keys, the Mongoose/Express service layer **must** enforce `409 MASTER_HAS_ACTIVE_REFERENCES` before soft-deleting (`isDeleted: true`) any master record (preferring `status: "INACTIVE"`):
+- **`districts`**: Block if active `societies`, `pacs`, `departments`, `users`, `complaints`, `bank_accounts`, `assets`, or `files` reference `districtId`.
+- **`societies`**: Block if active `pacs`, `departments`, `users`, `bank_accounts`, `complaints`, or `assets` reference `societyId`.
+- **`pacs`**: Block if active `bank_accounts`, `complaints`, `attendance`, `assets`, `files`, or `users` reference `pacsId`.
+- **`departments`**: Block if active `users`, `complaints`, `assets`, or `files` reference `departmentId`.
+- **`roles`**: Block if active `users` reference `roleId` or `isSystemRole === true`.
+- **`loan_types`**: Block if active `bank_accounts` reference `loanTypeId`.
+
+### Multi-Document ACID Transaction Catalogue (`DB-05` — Atlas M10+ Replica Set)
+| Operation | Collections Written Atomically | Precondition / Concurrency Check |
+|---|---|---|
+| **Create / Assign / Escalate / Close Complaint** | `counters`, `complaints`, `complaint_history`, `notifications`, `audit_logs` | `version` match (`If-Match`) on transitions |
+| **Submit / Verify / Reject Solution** | `solutions`, `complaints`, `complaint_history`, `notifications`, `audit_logs` | Enforce `verifiedBy !== responsibleOfficerId` + `version` |
+| **Move / Status / Dispose Asset (`CNF-04`)** | `assets`, `asset_movements`, `audit_logs` | `expectedVersion`; `status` endpoint rejects `DISPOSED` |
+| **File Forward / Ack / Return / Approve / Close** | `files`, `file_movements`, `notifications`, `audit_logs` | `expectedVersion` + `PRM-01` state check |
+| **User Deactivate + Handover** | `users`, `sessions` (revoke), `complaints`/`files`/`assets` (reassign), `audit_logs` | `tokenVersion++` + atomic handover |
+| **PACS Profile / Status / Bank Reveal / Verify** | `pacs` / `bank_accounts` / `pacs_bank_status` + history + `audit_logs` | `expectedVersion`; never auto-mutate `pacs`/`bank_accounts` status |
+
+### Retention & Access Summary (`DB-11`)
+- **Mutable operational collections:** Soft-delete only (`isDeleted: true`); `sessions` & `password_reset_tokens` auto-expire via TTL index; `report_jobs` expire after configurable TTL (default 7 days).
+- **Append-only collections (`audit_logs`, `*_history`, `*_movements`):** No deletion; cold-archive to encrypted S3 after active window (default 7 years pending `UQ-12`).
+
+---
+
+## 5. MongoDB `$jsonSchema` Validation Rules (`DB-06`)
+
+All core collections enforce `$jsonSchema` (`validationLevel: "strict"`, `validationAction: "error"`):
 
 ```javascript
-db.createCollection("complaints", {
-  validator: {
-    $jsonSchema: {
+// 1. users ($jsonSchema)
+{
+  bsonType: "object",
+  required: ["loginId", "fullName", "passwordHash", "tokenVersion", "roleId", "roleCode", "scope", "status", "isDeleted", "version", "createdAt"],
+  properties: {
+    loginId: { bsonType: "string", minLength: 3, maxLength: 64 },
+    tokenVersion: { bsonType: "int", minimum: 1 },
+    status: { enum: ["ACTIVE", "LOCKED", "DEACTIVATED"] },
+    isDeleted: { bsonType: "bool" },
+    scope: {
       bsonType: "object",
-      required: ["complaintNumber", "title", "status", "submittedBy", "createdAt"],
-      properties: {
-        complaintNumber: { bsonType: "string", minLength: 5 },
-        title: { bsonType: "string", minLength: 3, maxLength: 250 },
-        status: {
-          enum: ["REGISTERED", "ASSIGNED", "UNDER_PROCESS", "SOLUTION_SUBMITTED", "VERIFIED", "REJECTED_REWORK", "CLOSED", "ESCALATED"]
-        },
-        priority: { enum: ["LOW", "MEDIUM", "HIGH", "CRITICAL"] },
-        districtId: { bsonType: ["objectId", "null"] },
-        societyId: { bsonType: ["objectId", "null"] },
-        pacsId: { bsonType: ["objectId", "null"] }
-      }
+      required: ["type"],
+      properties: { type: { enum: ["ALL", "SOCIETY", "DISTRICT", "PACS", "DEPARTMENT", "COURSE_ONLY", "SELF", "CUSTOM"] } }
     }
   }
-});
+}
+
+// 2. departments ($jsonSchema - REQ-01)
+{
+  bsonType: "object",
+  required: ["code", "name", "level", "status", "isDeleted", "version", "createdAt"],
+  properties: {
+    code: { bsonType: "string", minLength: 2, maxLength: 32 },
+    name: { bsonType: "string", minLength: 2, maxLength: 150 },
+    level: { enum: ["CENTRAL", "DISTRICT", "SOCIETY", "PACS", "OTHER"] },
+    status: { enum: ["ACTIVE", "INACTIVE"] }
+  }
+}
+
+// 3. bank_accounts ($jsonSchema - PRM-04 + SEC-01)
+{
+  bsonType: "object",
+  required: ["ownerType", "districtId", "bankName", "ifscCode", "accountNumberEncrypted", "accountNumberLast4", "accountNumberMasked", "accountNumberHash", "status", "isDeleted", "version"],
+  properties: {
+    ownerType: { enum: ["PACS", "SOCIETY", "OTHER"] },
+    accountNumberLast4: { bsonType: "string", minLength: 4, maxLength: 4 },
+    status: { enum: ["ACTIVE", "INACTIVE", "FROZEN", "CLOSED", "UNKNOWN"] }
+  },
+  oneOf: [
+    { properties: { ownerType: { enum: ["PACS"] }, pacsId: { bsonType: "objectId" }, societyId: { bsonType: "objectId" } }, required: ["pacsId", "societyId"] },
+    { properties: { ownerType: { enum: ["SOCIETY"] }, societyId: { bsonType: "objectId" } }, required: ["societyId"] },
+    { properties: { ownerType: { enum: ["OTHER"] } } }
+  ]
+}
+
+// 4. pacs_bank_status ($jsonSchema)
+{
+  bsonType: "object",
+  required: ["comparisonBatchId", "comparedAt", "districtId", "pacsId", "comparisonResult", "verificationStatus"],
+  properties: {
+    comparisonResult: { enum: ["MATCHED", "MISMATCH", "MISSING_BANK_RECORD", "MISSING_PACS_RECORD"] },
+    verificationStatus: { enum: ["PENDING", "VERIFIED", "REJECTED", "NEEDS_ACTION"] }
+  }
+}
+
+// 5. assets ($jsonSchema - CNF-04)
+{
+  bsonType: "object",
+  required: ["assetId", "name", "category", "quantity", "districtId", "status", "isDeleted", "version"],
+  properties: {
+    quantity: { bsonType: "int", minimum: 1 },
+    status: { enum: ["ACTIVE", "TRANSFERRED", "DAMAGED", "DISPOSED"] }
+  }
+}
+
+// 6. files ($jsonSchema - PRM-01)
+{
+  bsonType: "object",
+  required: ["fileNumber", "subject", "originDistrictId", "currentDistrictId", "status", "isDeleted", "version"],
+  properties: {
+    status: { enum: ["REGISTERED", "FORWARDED", "RECEIVED", "IN_PROCESS", "RETURNED", "APPROVED", "CLOSED"] }
+  }
+}
+
+// 7. audit_logs ($jsonSchema - SEC-02)
+{
+  bsonType: "object",
+  required: ["actorRole", "action", "module", "outcome", "createdAt"],
+  properties: {
+    outcome: { enum: ["SUCCESS", "DENIED", "FAILED"] }
+  }
+}
 ```
 
 ---
@@ -212,7 +308,7 @@ db.createCollection("complaints", {
 
 | ADR ID | Decision | Options | Recommendation | Status |
 |---|---|---|---|---|
-| **ADR-01** | Approve **MongoDB Atlas** instead of SRS §6 relational database | (A) MongoDB Atlas (as requested) · (B) Switch to PostgreSQL | **A** — with service-layer FK checks, `$jsonSchema`, and replica-set transactions | Pending Approval |
+| **ADR-01** | Approve **MongoDB Atlas** (`Node.js` + `Express` + `TypeScript` + `Mongoose`) with formal SRS §6 relational-DB deviation waiver | (A) MongoDB Atlas (owner-selected stack) · (B) PostgreSQL | **A** — with `DB-04` FK checks, `DB-05` ACID TXs, `DB-06` `$jsonSchema` (`docs/19`) | **PROPOSED — NOT APPROVED** *(SRS §6 waiver pending)* |
 | **ADR-02** | **MongoDB Atlas Tier** for multi-document ACID transactions & continuous backups | (A) M0 Sandbox (dev only) · (B) M10+ Dedicated (staging/prod) | **A** for dev, **B** for UAT/prod (point-in-time recovery + VPC peering) | Pending Approval |
 | **ADR-03** | **Attachment & Export Storage** | (A) MongoDB GridFS · (B) S3-compatible private Object Storage (AWS S3 / GCS / Cloudflare R2) | **B** — signed short-lived URLs, versioning, lower DB size/backup cost | Pending Approval |
 | **ADR-04** | **Background Jobs / Cron** (Attendance sync, overdue reminders, large Excel/PDF exports) | (A) Node worker + MongoDB job collection (no Redis) · (B) BullMQ + Redis | **A** for initial launch (simpler infra), upgrade to **B** if load grows | Pending Approval |
