@@ -148,7 +148,10 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
           createdAt: now,
         });
 
-        throw new UnauthorizedError('Invalid login credentials', ErrorCode.AUTH_INVALID_CREDENTIALS);
+        throw new UnauthorizedError(
+          'Invalid login credentials',
+          ErrorCode.AUTH_INVALID_CREDENTIALS,
+        );
       }
 
       const passwordValid = await passwordHasher.verifyPassword(
@@ -184,7 +187,10 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
           createdAt: now,
         });
 
-        throw new UnauthorizedError('Invalid login credentials', ErrorCode.AUTH_INVALID_CREDENTIALS);
+        throw new UnauthorizedError(
+          'Invalid login credentials',
+          ErrorCode.AUTH_INVALID_CREDENTIALS,
+        );
       }
 
       if (passwordHasher.needsRehash(user.pepperVersion, user.passwordHash)) {

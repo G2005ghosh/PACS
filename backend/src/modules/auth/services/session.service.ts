@@ -155,7 +155,10 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
           requestId: input.requestId,
           createdAt: now,
         });
-        throw new UnauthorizedError('Session is invalid or expired', ErrorCode.AUTH_SESSION_EXPIRED);
+        throw new UnauthorizedError(
+          'Session is invalid or expired',
+          ErrorCode.AUTH_SESSION_EXPIRED,
+        );
       }
 
       const tokenHash = hashOpaqueToken(input.refreshToken);
@@ -172,7 +175,10 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
           requestId: input.requestId,
           createdAt: now,
         });
-        throw new UnauthorizedError('Session is invalid or expired', ErrorCode.AUTH_SESSION_EXPIRED);
+        throw new UnauthorizedError(
+          'Session is invalid or expired',
+          ErrorCode.AUTH_SESSION_EXPIRED,
+        );
       }
 
       if (existingSession.revokedAt !== null) {
@@ -197,7 +203,10 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
           createdAt: now,
         });
 
-        throw new UnauthorizedError('Session is invalid or expired', ErrorCode.AUTH_SESSION_EXPIRED);
+        throw new UnauthorizedError(
+          'Session is invalid or expired',
+          ErrorCode.AUTH_SESSION_EXPIRED,
+        );
       }
 
       if (existingSession.expiresAt.getTime() <= nowMs) {
@@ -219,7 +228,10 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
           requestId: input.requestId,
           createdAt: now,
         });
-        throw new UnauthorizedError('Session is invalid or expired', ErrorCode.AUTH_SESSION_EXPIRED);
+        throw new UnauthorizedError(
+          'Session is invalid or expired',
+          ErrorCode.AUTH_SESSION_EXPIRED,
+        );
       }
 
       const inactivityTimeoutMinutes = await sessionPolicyProvider.getInactivityTimeoutMinutes();
@@ -271,7 +283,10 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
           requestId: input.requestId,
           createdAt: now,
         });
-        throw new UnauthorizedError('Session is invalid or expired', ErrorCode.AUTH_SESSION_EXPIRED);
+        throw new UnauthorizedError(
+          'Session is invalid or expired',
+          ErrorCode.AUTH_SESSION_EXPIRED,
+        );
       }
 
       const newRefreshToken = generateOpaqueToken(32);
@@ -307,11 +322,17 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
           requestId: input.requestId,
           createdAt: now,
         });
-        throw new UnauthorizedError('Session is invalid or expired', ErrorCode.AUTH_SESSION_EXPIRED);
+        throw new UnauthorizedError(
+          'Session is invalid or expired',
+          ErrorCode.AUTH_SESSION_EXPIRED,
+        );
       }
 
       if (rotateResult.status !== 'ROTATED') {
-        throw new UnauthorizedError('Session is invalid or expired', ErrorCode.AUTH_SESSION_EXPIRED);
+        throw new UnauthorizedError(
+          'Session is invalid or expired',
+          ErrorCode.AUTH_SESSION_EXPIRED,
+        );
       }
 
       const signedToken = await jwtTokenService.signAccessToken({
@@ -389,7 +410,10 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
           createdAt: now,
         });
 
-        throw new UnauthorizedError('Session is invalid or expired', ErrorCode.AUTH_SESSION_EXPIRED);
+        throw new UnauthorizedError(
+          'Session is invalid or expired',
+          ErrorCode.AUTH_SESSION_EXPIRED,
+        );
       }
 
       if (input.allSessions === true) {
@@ -513,7 +537,10 @@ export function createSessionService(deps: SessionServiceDeps): SessionService {
     async getCurrentSession(userId: string, sessionId: string): Promise<AuthSessionDto> {
       const session = await sessionRepository.findActiveById(sessionId, getNow());
       if (session === null || session.userId.toString() !== userId) {
-        throw new UnauthorizedError('Session is invalid or expired', ErrorCode.AUTH_SESSION_EXPIRED);
+        throw new UnauthorizedError(
+          'Session is invalid or expired',
+          ErrorCode.AUTH_SESSION_EXPIRED,
+        );
       }
       return toAuthSessionDto(session, sessionId);
     },

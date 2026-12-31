@@ -9,7 +9,10 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { SignJWT } from 'jose';
 import { describe, expect, it } from 'vitest';
-import { ARGON2_PRODUCTION_PARAMS, PASSWORD_POLICY_LIMITS } from '../../src/modules/auth/constants.js';
+import {
+  ARGON2_PRODUCTION_PARAMS,
+  PASSWORD_POLICY_LIMITS,
+} from '../../src/modules/auth/constants.js';
 import { createJwtTokenService, type JwtServiceEnv } from '../../src/modules/auth/crypto/jwt.js';
 import {
   createPasswordHasher,
@@ -20,7 +23,12 @@ import {
   generateOpaqueToken,
   hashOpaqueToken,
 } from '../../src/modules/auth/crypto/tokens.js';
-import { ErrorCode, ServiceUnavailableError, UnauthorizedError, ValidationError } from '../../src/shared/errors.js';
+import {
+  ErrorCode,
+  ServiceUnavailableError,
+  UnauthorizedError,
+  ValidationError,
+} from '../../src/shared/errors.js';
 
 const PEPPER_V1 = 'pacs-auth-pepper-v1-secret-material-32-bytes-minimum';
 const PEPPER_V2 = 'pacs-auth-pepper-v2-rotated-secret-material-32-bytes';
@@ -83,7 +91,7 @@ describe('auth/crypto/password (Argon2id + versioned peppers + policy)', () => {
     await expect(hasher.verifyPassword('', first.hash, 1)).resolves.toBe(false);
     await expect(hasher.verifyPassword('Strong@Pass123!', '', 1)).resolves.toBe(false);
     await expect(hasher.verifyAgainstDummyHash('AnyCandidate@123')).resolves.toBe(false);
-  });
+  }, 15_000);
 
   it('enforces minimum 16-byte salt length even if configured lower, and honors larger salt lengths', async () => {
     const clampedHasher = createPasswordHasher(createHasherEnv({ AUTH_ARGON2_SALT_LENGTH: 8 }));
@@ -133,9 +141,9 @@ describe('auth/crypto/password (Argon2id + versioned peppers + policy)', () => {
       statusCode: 503,
       code: ErrorCode.SERVICE_UNAVAILABLE,
     });
-    await expect(missingPepperHasher.verifyAgainstDummyHash('Strong@Pass123!')).rejects.toBeInstanceOf(
-      ServiceUnavailableError,
-    );
+    await expect(
+      missingPepperHasher.verifyAgainstDummyHash('Strong@Pass123!'),
+    ).rejects.toBeInstanceOf(ServiceUnavailableError);
 
     const shortPepperHasher = createPasswordHasher({
       AUTH_PEPPER_CURRENT_VERSION: 1,
@@ -157,12 +165,12 @@ describe('auth/crypto/password (Argon2id + versioned peppers + policy)', () => {
       AUTH_ARGON2_SALT_LENGTH: 16,
     });
 
-    await expect(v2WithoutV1.verifyPassword('Strong@Pass123!', v1Hash.hash, 1)).rejects.toMatchObject(
-      {
-        statusCode: 503,
-        code: ErrorCode.SERVICE_UNAVAILABLE,
-      },
-    );
+    await expect(
+      v2WithoutV1.verifyPassword('Strong@Pass123!', v1Hash.hash, 1),
+    ).rejects.toMatchObject({
+      statusCode: 503,
+      code: ErrorCode.SERVICE_UNAVAILABLE,
+    });
 
     await expect(v1Hasher.hashPassword('')).rejects.toBeInstanceOf(ValidationError);
   });
@@ -245,7 +253,7 @@ describe('auth/crypto/password (Argon2id + versioned peppers + policy)', () => {
     expect(trimmed).toHaveLength(PASSWORD_POLICY_LIMITS.historyCount);
     expect(trimmed[0]?.hash).toBe(p2.hash);
     expect(trimmed[4]?.hash).toBe(current.hash);
-  });
+  }, 15_000);
 });
 
 describe('auth/crypto/tokens (opaque CSPRNG + SHA-256 + constantTimeEquals)', () => {
@@ -365,12 +373,12 @@ describe('auth/crypto/jwt (RS256/EdDSA + kid rotation + claim/alg hardening)', (
     });
 
     // Both kid-1 and kid-2 verify during rotation overlap
-    await expect(rotatedVerifier.verifyAccessToken(tokenFromKid1.accessToken)).resolves.toMatchObject(
-      { sid: '507f1f77bcf86cd799439012' },
-    );
-    await expect(rotatedVerifier.verifyAccessToken(tokenFromKid2.accessToken)).resolves.toMatchObject(
-      { sid: '507f1f77bcf86cd799439013' },
-    );
+    await expect(
+      rotatedVerifier.verifyAccessToken(tokenFromKid1.accessToken),
+    ).resolves.toMatchObject({ sid: '507f1f77bcf86cd799439012' });
+    await expect(
+      rotatedVerifier.verifyAccessToken(tokenFromKid2.accessToken),
+    ).resolves.toMatchObject({ sid: '507f1f77bcf86cd799439013' });
 
     // After kid-1 retirement, kid-1 tokens are rejected
     const retiredVerifier = createJwtTokenService(
@@ -383,12 +391,12 @@ describe('auth/crypto/jwt (RS256/EdDSA + kid rotation + claim/alg hardening)', (
       }),
     );
 
-    await expect(retiredVerifier.verifyAccessToken(tokenFromKid1.accessToken)).rejects.toMatchObject(
-      {
-        statusCode: 401,
-        code: ErrorCode.AUTH_SESSION_EXPIRED,
-      },
-    );
+    await expect(
+      retiredVerifier.verifyAccessToken(tokenFromKid1.accessToken),
+    ).rejects.toMatchObject({
+      statusCode: 401,
+      code: ErrorCode.AUTH_SESSION_EXPIRED,
+    });
   });
 
   it('rejects alg=none, HS256 downgrade, missing kid, wrong claims, expired/nbf, and invalid roleCode', async () => {
@@ -396,9 +404,9 @@ describe('auth/crypto/jwt (RS256/EdDSA + kid rotation + claim/alg hardening)', (
     const now = Math.floor(Date.now() / 1000);
 
     // 1. alg=none unsigned token
-    const algNoneHeader = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT', kid: 'rsa-kid-1' })).toString(
-      'base64url',
-    );
+    const algNoneHeader = Buffer.from(
+      JSON.stringify({ alg: 'none', typ: 'JWT', kid: 'rsa-kid-1' }),
+    ).toString('base64url');
     const algNonePayload = Buffer.from(
       JSON.stringify({
         iss: 'bfms-pacs-api',

@@ -3,6 +3,7 @@ import { sendSuccess } from '../shared/httpResponse.js';
 
 export interface ApiV1RouterDependencies {
   healthRouter: Router;
+  authRouter?: Router;
 }
 
 export function createApiV1Router(deps: ApiV1RouterDependencies): Router {
@@ -25,6 +26,10 @@ export function createApiV1Router(deps: ApiV1RouterDependencies): Router {
   });
 
   router.use('/health', deps.healthRouter);
+
+  if (deps.authRouter !== undefined) {
+    router.use('/auth', deps.authRouter);
+  }
 
   return router;
 }

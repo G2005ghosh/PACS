@@ -28,16 +28,33 @@ import { createAuthAuditRepository } from '../../src/modules/auth/repositories/a
 import { createPasswordResetTokenRepository } from '../../src/modules/auth/repositories/passwordResetToken.repository.js';
 import { createSessionRepository } from '../../src/modules/auth/repositories/session.repository.js';
 import { createUserRepository } from '../../src/modules/auth/repositories/user.repository.js';
+import type { DatabaseConnectionLike } from '../../src/database/mongoose.js';
 import { ErrorCode, ServiceUnavailableError } from '../../src/shared/errors.js';
+
+function makeDisconnectedConn(readyState: number): DatabaseConnectionLike {
+  return {
+    readyState,
+    openUri: vi.fn(async () => undefined),
+    close: vi.fn(async () => undefined),
+    on: vi.fn(),
+  };
+}
 
 function createIsolatedSchemaModels() {
   const conn = mongoose.createConnection();
   return getAuthModels(conn as unknown as Connection);
 }
 
-function makeChainableExec<T>(value: T) {
+interface ChainableExec<T> {
+  select: () => ChainableExec<T>;
+  sort: () => ChainableExec<T>;
+  limit: () => ChainableExec<T>;
+  exec: () => Promise<T>;
+}
+
+function makeChainableExec<T = unknown>(value: T): ChainableExec<T> {
   const exec = vi.fn(async () => value);
-  const chain = {
+  const chain: ChainableExec<T> = {
     select: vi.fn(() => chain),
     sort: vi.fn(() => chain),
     limit: vi.fn(() => chain),
@@ -49,7 +66,7 @@ function makeChainableExec<T>(value: T) {
 describe('auth/models schemas (roles, statuses, redaction, indexes, immutability)', () => {
   const isolatedModels = createIsolatedSchemaModels();
 
-  it('enforces exact 7 official SRS roles and rejects OPERATOR_PREVIEW', () => {
+  it('enforces exact 7 official SRS roles and rejects OPERATOR_PREVIEW', async () => {
     expect(OFFICIAL_ROLES).toEqual([
       'CENTRAL_ADMIN',
       'SOCIETY_ADMIN',
@@ -70,7 +87,7 @@ describe('auth/models schemas (roles, statuses, redaction, indexes, immutability
         roleCode,
         scope: { type: 'ALL' },
       });
-      expect(doc.validateSync()).toBeUndefined();
+      await expect(doc.validate()).resolves.toBeUndefined();
     }
 
     const rejectedRoleDoc = new isolatedModels.User({
@@ -81,12 +98,14 @@ describe('auth/models schemas (roles, statuses, redaction, indexes, immutability
       roleCode: 'OPERATOR_PREVIEW',
       scope: { type: 'SELF' },
     });
-    const roleErr = rejectedRoleDoc.validateSync();
-    expect(roleErr).toBeDefined();
-    expect(roleErr?.errors['roleCode']).toBeDefined();
+    await expect(rejectedRoleDoc.validate()).rejects.toMatchObject({
+      errors: {
+        roleCode: expect.anything(),
+      },
+    });
   });
 
-  it('enforces valid user statuses and rejects invalid statuses', () => {
+  it('enforces valid user statuses and rejects invalid statuses', async () => {
     expect(USER_STATUSES).toEqual(['ACTIVE', 'LOCKED', 'DEACTIVATED']);
 
     for (const status of USER_STATUSES) {
@@ -99,7 +118,7 @@ describe('auth/models schemas (roles, statuses, redaction, indexes, immutability
         scope: { type: 'PACS', pacsId: new Types.ObjectId() },
         status,
       });
-      expect(doc.validateSync()).toBeUndefined();
+      await expect(doc.validate()).resolves.toBeUndefined();
     }
 
     const invalidStatusDoc = new isolatedModels.User({
@@ -111,7 +130,11 @@ describe('auth/models schemas (roles, statuses, redaction, indexes, immutability
       scope: { type: 'PACS' },
       status: 'SUSPENDED',
     });
-    expect(invalidStatusDoc.validateSync()?.errors['status']).toBeDefined();
+    await expect(invalidStatusDoc.validate()).rejects.toMatchObject({
+      errors: {
+        status: expect.anything(),
+      },
+    });
   });
 
   it('marks sensitive fields select: false and redacts secrets in toJSON/toObject/DTOs', () => {
@@ -295,7 +318,7 @@ describe('auth/repositories (fail-closed DB outage, redaction, atomic rotation &
     for (const readyState of [0, 2, 3]) {
       let caught: unknown;
       try {
-        requireAuthModels(() => ({ readyState }));
+        requireAuthModels(() => makeDisconnectedConn(readyState));
       } catch (err) {
         caught = err;
       }
@@ -305,8 +328,8 @@ describe('auth/repositories (fail-closed DB outage, redaction, atomic rotation &
     }
 
     const userRepo = createUserRepository(() => null);
-    const sessionRepo = createSessionRepository(() => ({ readyState: 0 }));
-    const resetRepo = createPasswordResetTokenRepository(() => ({ readyState: 2 }));
+    const sessionRepo = createSessionRepository(() => makeDisconnectedConn(0));
+    const resetRepo = createPasswordResetTokenRepository(() => makeDisconnectedConn(2));
     const auditRepo = createAuthAuditRepository(() => null);
 
     await expect(userRepo.findByNormalizedLoginIdForAuth('admin')).rejects.toMatchObject({
@@ -416,10 +439,10 @@ describe('auth/repositories (fail-closed DB outage, redaction, atomic rotation &
     };
 
     const sessionModelMock = {
-      findOne: vi.fn(() => makeChainableExec(activeParent)),
+      findOne: vi.fn<() => ChainableExec<unknown>>(() => makeChainableExec<unknown>(activeParent)),
       create: vi.fn(async () => childDoc),
-      findOneAndUpdate: vi.fn(() =>
-        makeChainableExec({
+      findOneAndUpdate: vi.fn<() => ChainableExec<unknown>>(() =>
+        makeChainableExec<unknown>({
           ...activeParent,
           revokedAt: now,
           revokedReason: SESSION_REVOKE_REASONS.ROTATED,

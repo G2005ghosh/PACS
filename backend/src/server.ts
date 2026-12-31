@@ -59,6 +59,8 @@ export async function startServer(): Promise<RunningServerContext> {
       getDatabaseHealth: () => database.getHealth(),
       getRedisSecurityHealth: () => redis.securityClient.getHealth(),
       getRedisQueueHealth: () => redis.queueClient.getHealth(),
+      getDatabaseConnection: () => database.getConnection(),
+      getRedisSecurityClient: () => redis.securityClient.client,
     });
 
     server = await new Promise<Server>((resolve, reject) => {
