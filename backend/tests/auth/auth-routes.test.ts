@@ -1293,6 +1293,76 @@ describe('HTTP /api/v1/auth/* routes (black-box Supertest)', () => {
     expect(replayReset.status).toBe(400);
   });
 
+  it('POST /password/reset enforces 30m TTL expiry and revokes active sessions upon reset', async () => {
+    const harness = createAuthRoutesHarness();
+    const user = harness.seedUser();
+    const { csrfToken, csrfCookie } = await fetchCsrf(harness.app);
+
+    const loginRes = await request(harness.app)
+      .post('/api/v1/auth/login')
+      .set('Origin', ALLOWED_ORIGIN)
+      .set('Cookie', [csrfCookie])
+      .set('X-CSRF-Token', csrfToken)
+      .send({ loginId: user.loginId, password: 'Valid#PacsPass1!' });
+    expect(loginRes.status).toBe(200);
+    const activeAccessToken = loginRes.body.data.accessToken as string;
+    const activeRefreshToken = extractCookieValue(getSetCookies(loginRes), 'refresh_token')!;
+
+    await request(harness.app).post('/api/v1/auth/forgot-password').send({ loginId: user.loginId });
+    const expiringResetToken = harness.deliveredNotifications[0]!.resetToken;
+
+    // Advance past 30-minute PASSWORD_RESET_TTL_MINUTES
+    harness.advanceMs(31 * 60 * 1000);
+    const expiredByTtl = await request(harness.app)
+      .post('/api/v1/auth/password/reset')
+      .set('Origin', ALLOWED_ORIGIN)
+      .set('Cookie', [csrfCookie])
+      .set('X-CSRF-Token', csrfToken)
+      .send({ token: expiringResetToken, newPassword: 'Reset#Strong804!' });
+    expect(expiredByTtl.status).toBe(400);
+
+    // Issue another token, reset password, and confirm active sessions are revoked
+    await request(harness.app).post('/api/v1/auth/forgot-password').send({ loginId: user.loginId });
+    const finalResetToken = harness.deliveredNotifications[1]!.resetToken;
+    const finalResetRes = await request(harness.app)
+      .post('/api/v1/auth/password/reset')
+      .set('Origin', ALLOWED_ORIGIN)
+      .set('Cookie', [csrfCookie])
+      .set('X-CSRF-Token', csrfToken)
+      .send({ token: finalResetToken, newPassword: 'Reset#Strong805!' });
+    expect(finalResetRes.status).toBe(200);
+    expect(
+      (
+        await request(harness.app)
+          .get('/api/v1/auth/me')
+          .set('Authorization', `Bearer ${activeAccessToken}`)
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await request(harness.app)
+          .post('/api/v1/auth/refresh')
+          .set('Origin', ALLOWED_ORIGIN)
+          .set('Cookie', [csrfCookie, `refresh_token=${activeRefreshToken}`])
+          .set('X-CSRF-Token', csrfToken)
+      ).status,
+    ).toBe(401);
+  });
+
+  it('enforces CSRF 403 on POST /refresh, POST /logout, and POST /password/reset', async () => {
+    const { app } = createAuthRoutesHarness();
+
+    for (const path of [
+      '/api/v1/auth/refresh',
+      '/api/v1/auth/logout',
+      '/api/v1/auth/password/reset',
+    ]) {
+      const res = await request(app).post(path).set('Origin', ALLOWED_ORIGIN).send({});
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe(ErrorCode.CSRF_INVALID);
+    }
+  });
+
   it('disables public registration (404) and enforces credentialed CORS allowlist', async () => {
     const { app } = createAuthRoutesHarness();
 

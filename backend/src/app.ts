@@ -16,6 +16,7 @@ import {
   type SecurityRedisCommands,
   type SessionPolicyProvider,
 } from './modules/auth/index.js';
+import { createRbacModule, type RbacModule } from './modules/rbac/index.js';
 import type { RedisClientLike } from './redis/types.js';
 import { createHealthRouter, type HealthRouterDependencies } from './routes/health.routes.js';
 import { createApiV1Router } from './routes/index.js';
@@ -28,6 +29,10 @@ export interface CreateAppDependencies extends HealthRouterDependencies {
   getRedisSecurityClient?: () => SecurityRedisCommands | RedisClientLike | null;
   authModule?: AuthModule;
   authRouter?: Router;
+  rbacModule?: RbacModule;
+  rolesRouter?: Router;
+  permissionsRouter?: Router;
+  usersRouter?: Router;
   notificationPort?: PasswordResetNotificationPort;
   sessionPolicyProvider?: SessionPolicyProvider;
 }
@@ -44,6 +49,10 @@ export function createApp(deps: CreateAppDependencies): Express {
     getRedisSecurityClient,
     authModule,
     authRouter,
+    rbacModule,
+    rolesRouter,
+    permissionsRouter,
+    usersRouter,
     notificationPort,
     sessionPolicyProvider,
   } = deps;
@@ -80,20 +89,61 @@ export function createApp(deps: CreateAppDependencies): Express {
   });
   app.use('/health', healthRouter);
 
-  // 8. Centralized API v1 router (/api/v1, /api/v1/health/*, /api/v1/auth/*)
-  const resolvedAuthRouter =
-    authRouter ??
-    authModule?.authRouter ??
-    createAuthModule({
-      env,
-      logger,
-      getDatabaseConnection: getDatabaseConnection ?? (() => null),
-      getRedisSecurityClient: getRedisSecurityClient ?? (() => null),
-      ...(notificationPort !== undefined ? { notificationPort } : {}),
-      ...(sessionPolicyProvider !== undefined ? { sessionPolicyProvider } : {}),
-    }).authRouter;
+  // 8. Centralized API v1 router (/api/v1, /api/v1/health/*, /api/v1/auth/*, /api/v1/roles/*, /api/v1/permissions, /api/v1/users/*)
+  const needsDefaultAuthModule =
+    authModule === undefined &&
+    (authRouter === undefined ||
+      (rbacModule === undefined &&
+        (rolesRouter === undefined ||
+          permissionsRouter === undefined ||
+          usersRouter === undefined)));
 
-  const apiV1Router = createApiV1Router({ healthRouter, authRouter: resolvedAuthRouter });
+  const resolvedAuthModule =
+    authModule ??
+    (needsDefaultAuthModule
+      ? createAuthModule({
+          env,
+          logger,
+          getDatabaseConnection: getDatabaseConnection ?? (() => null),
+          getRedisSecurityClient: getRedisSecurityClient ?? (() => null),
+          ...(notificationPort !== undefined ? { notificationPort } : {}),
+          ...(sessionPolicyProvider !== undefined ? { sessionPolicyProvider } : {}),
+        })
+      : undefined);
+
+  const resolvedAuthRouter = authRouter ?? resolvedAuthModule?.authRouter;
+
+  const needsDefaultRbacModule =
+    rbacModule === undefined &&
+    (rolesRouter === undefined || permissionsRouter === undefined || usersRouter === undefined);
+
+  const resolvedRbacModule =
+    rbacModule ??
+    (needsDefaultRbacModule && resolvedAuthModule !== undefined
+      ? createRbacModule({
+          env,
+          logger,
+          getDatabaseConnection: getDatabaseConnection ?? (() => null),
+          getRedisSecurityClient: getRedisSecurityClient ?? (() => null),
+          authenticate: resolvedAuthModule.authenticate,
+          sessionRepository: resolvedAuthModule.sessionRepository,
+          authAuditRepository: resolvedAuthModule.authAuditRepository,
+        })
+      : undefined);
+
+  const apiV1Router = createApiV1Router({
+    healthRouter,
+    ...(resolvedAuthRouter !== undefined ? { authRouter: resolvedAuthRouter } : {}),
+    ...((rolesRouter ?? resolvedRbacModule?.rolesRouter) !== undefined
+      ? { rolesRouter: rolesRouter ?? resolvedRbacModule?.rolesRouter }
+      : {}),
+    ...((permissionsRouter ?? resolvedRbacModule?.permissionsRouter) !== undefined
+      ? { permissionsRouter: permissionsRouter ?? resolvedRbacModule?.permissionsRouter }
+      : {}),
+    ...((usersRouter ?? resolvedRbacModule?.usersRouter) !== undefined
+      ? { usersRouter: usersRouter ?? resolvedRbacModule?.usersRouter }
+      : {}),
+  });
   app.use('/api/v1', apiV1Router);
 
   // 9. Canonical 404 handler

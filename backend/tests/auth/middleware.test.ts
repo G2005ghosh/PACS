@@ -8,6 +8,7 @@
  */
 import { generateKeyPairSync } from 'node:crypto';
 import express from 'express';
+import { SignJWT, importPKCS8 } from 'jose';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import { createLogger } from '../../src/config/logger.js';
@@ -280,6 +281,30 @@ describe('middleware/authenticate (requireAuth)', () => {
         reason: 'jti_denylisted',
       }),
     );
+
+    const epochNow = Math.floor(Date.now() / 1000);
+    const pk = await importPKCS8(rsaKeys.privateKey, 'RS256');
+    const expiredJwt = await new SignJWT({
+      sid: '507f1f77bcf86cd799439012',
+      roleCode: 'PACS_USER',
+      tokenVersion: 1,
+    })
+      .setProtectedHeader({ alg: 'RS256', typ: 'JWT', kid: 'mw-kid-1' })
+      .setIssuer('bfms-pacs-api')
+      .setAudience('bfms-pacs-web')
+      .setSubject('507f1f77bcf86cd799439011')
+      .setJti('jti-expired-mw')
+      .setIssuedAt(epochNow - 600)
+      .setNotBefore(epochNow - 600)
+      .setExpirationTime(epochNow - 120)
+      .sign(pk);
+
+    const expiredRes = await request(app)
+      .get('/protected')
+      .set('Authorization', `Bearer ${expiredJwt}`);
+    expect(expiredRes.status).toBe(401);
+    expect(expiredRes.body.error.code).toBe(ErrorCode.AUTH_SESSION_EXPIRED);
+    expect(sessionStore.findById).not.toHaveBeenCalled();
   });
 
   it('falls back to authoritative MongoDB on Redis jti outage (allows active session, rejects revoked session)', async () => {

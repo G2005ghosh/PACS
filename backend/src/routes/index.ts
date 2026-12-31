@@ -4,6 +4,9 @@ import { sendSuccess } from '../shared/httpResponse.js';
 export interface ApiV1RouterDependencies {
   healthRouter: Router;
   authRouter?: Router;
+  rolesRouter?: Router;
+  permissionsRouter?: Router;
+  usersRouter?: Router;
 }
 
 export function createApiV1Router(deps: ApiV1RouterDependencies): Router {
@@ -29,6 +32,18 @@ export function createApiV1Router(deps: ApiV1RouterDependencies): Router {
 
   if (deps.authRouter !== undefined) {
     router.use('/auth', deps.authRouter);
+  }
+
+  if (deps.rolesRouter !== undefined) {
+    router.use('/roles', deps.rolesRouter);
+  }
+
+  if (deps.permissionsRouter !== undefined) {
+    router.use('/permissions', deps.permissionsRouter);
+  }
+
+  if (deps.usersRouter !== undefined) {
+    router.use('/users', deps.usersRouter);
   }
 
   return router;

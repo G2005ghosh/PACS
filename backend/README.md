@@ -129,3 +129,69 @@ If MongoDB or Redis is not provisioned when `server.ts` starts, startup logs red
   - `ADR-03`, `ADR-05` (`UQ-02`), `ADR-06`: Object storage, e-Course deferral, dormant Razorpay boundary
   - `UQ-01`, `UQ-04`–`UQ-11`, `UQ-13`, `UX-01`, `UX-02`, `PRM-05 (SA)`, `CNF-04 (SA/DU)`
 - See [../docs/00-Executive-Summary-and-Approval-Checklist.md](../docs/00-Executive-Summary-and-Approval-Checklist.md) and [../docs/23-Final-Documentation-Readiness-Audit.md](../docs/23-Final-Documentation-Readiness-Audit.md) for the authoritative governance checklist.
+
+---
+
+## 7. Phase 3: RBAC, Data-Scope Authorization & Frontend Integration Contract
+
+Phase 3 implements server-side Role-Based Access Control (RBAC) and unified Data-Scope Authorization under `src/modules/rbac/`, `src/middleware/requirePermission.ts`, and `src/middleware/applyDataScope.ts` without modifying frontend code or starting Phase 4 business modules.
+
+### 7.1 Dual-Layer Server Enforcement & Middleware Sequence
+
+All protected API routes enforce dual-layer authorization in the exact sequence:
+
+```text
+authenticate -> checkSessionActive -> checkTokenVersion -> requirePermission(perm) -> applyDataScope(options) -> validateRequest(zod) -> controller
+```
+
+- **Frontend guards are UX-only:** Menu visibility, route guards, and disabled buttons in the React SPA NEVER grant security authority. Every request is re-evaluated server-side against authoritative MongoDB state (with optional 60-second TTL caching on the isolated `REDIS_SECURITY_URL` client).
+- **Client non-trust invariant:** Never trust client-supplied `roleCode`, `roleId`, `permissions`, `districtId`, `societyId`, `pacsId`, or `departmentId` headers/query/body parameters or decoded JWT claims as authorization proof. Data scopes and effective permissions are derived strictly from the authenticated database `User`, active `Role`, and `Department` records.
+- **No wildcard permissions & default-deny:** Wildcards (`*`, `<module>:*`) are rejected. Only exact `module:action` codes in `PERMISSION_REGISTRY` (78 explicit permissions across 18 modules) are valid. `User.denyPermissions` always overrides `Role.permissionCodes` and `User.allowPermissions`.
+
+### 7.2 Strictly Seven Official SRS Roles
+
+Only the **7 official SRS roles** are recognized; `OPERATOR_PREVIEW` is explicitly **not supported** and fails closed (`400` on validation, `403` on authorization):
+
+1. `CENTRAL_ADMIN` (default & only allowed scope: `ALL`)
+2. `SOCIETY_ADMIN` (default: `SOCIETY`; allowed: `SOCIETY`, `DEPARTMENT`, `CUSTOM`)
+3. `CEO_DRC` (default: `DISTRICT`; allowed: `DISTRICT`, `SOCIETY`, `DEPARTMENT`, `CUSTOM`)
+4. `DISTRICT_USER` (default: `DISTRICT`; allowed: `DISTRICT`, `DEPARTMENT`, `CUSTOM`)
+5. `PACS_USER` (default: `PACS`; allowed: `PACS`)
+6. `ECOURSE_USER` (default: `COURSE_ONLY`; allowed: `COURSE_ONLY`)
+7. `OTHER_USER` (default: `CUSTOM`; allowed: `CUSTOM`, `DEPARTMENT`, `SELF`)
+
+### 7.3 Session Bootstrap (`GET /api/v1/auth/me`) & Administrative RBAC Endpoints
+
+- **`GET /api/v1/auth/me`:** Returns `{ user: { id, loginId, fullName, email?, roleCode, scope, status, mustChangePassword, lastLoginAt }, sessionId }` from authoritative MongoDB state after `authenticate`. Frontend shells should use `/auth/me` to hydrate session UI state rather than decoding JWT claims for authorization.
+- **Protected Administrative Endpoints (`/api/v1`):**
+  - `GET /api/v1/permissions` (`roles:configure` — `CENTRAL_ADMIN` only; never public)
+  - `GET /api/v1/roles`, `GET /api/v1/roles/:id`, `POST /api/v1/roles`, `PATCH /api/v1/roles/:id` (`roles:configure` + `applyDataScope({ resource: 'roles' })`; `Role.code` is immutable; `CENTRAL_ADMIN.defaultScopeType` remains `'ALL'` and retains `roles:configure`)
+  - `GET /api/v1/users`, `GET /api/v1/users/:id` (`users:view` + `applyDataScope({ resource: 'users' })`)
+  - `PATCH /api/v1/users/:id` (`users:update` + `applyDataScope({ resource: 'users' })`; rejects `status` and client `roleId`; prevents self-escalation and cross-privilege escalation; bumps `tokenVersion++`, revokes active sessions, invalidates Redis cache, and writes fail-closed `USER_ROLE_SCOPE_UPDATED` audit log)
+
+### 7.4 Frontend HTTP Status, Error & Concurrency Handling
+
+Frontend clients MUST handle the canonical Phase 3 error codes (`{ success: false, error: { code, message, details }, requestId }`):
+
+| HTTP | Canonical `error.code` | Required Frontend Handling |
+|---|---|---|
+| `401` | `AUTH_SESSION_EXPIRED` | Session expired, revoked (`tokenVersion` bumped after role/scope change), or unauthenticated — attempt token refresh once or clear in-memory token and redirect to login. |
+| `403` | `FORBIDDEN` | Authenticated user lacks `module:action` permission or attempted cross-jurisdiction / IDOR / escalation access — display access-denied state without leaking sensitive details. |
+| `403` | `SCOPE_EMPTY_DENIED` | User has `CUSTOM` or `COURSE_ONLY` scope with an empty allowlist (`PRM-03`) — block operational data views and instruct administrator to assign scope items. |
+| `409` | `CONFLICT_STALE_VERSION` | Optimistic concurrency mismatch on `PATCH /roles/:id` or `PATCH /users/:id` (`API-02`) — re-fetch latest record (`ETag: "v<version>"`) and prompt user to review before retrying with updated `If-Match` or `expectedVersion`. |
+| `503` | `SERVICE_UNAVAILABLE` | Authoritative MongoDB authorization check failed (fail-closed) — show temporary service-unavailable state; do NOT cache or assume access. |
+
+**Optimistic Concurrency Contract (`ETag` / `If-Match` / `expectedVersion`):**
+- `GET /roles/:id`, `POST /roles`, `PATCH /roles/:id`, `GET /users/:id`, and `PATCH /users/:id` return `ETag: "v<version>"` and `version` in JSON.
+- `PATCH /roles/:id` and `PATCH /users/:id` require either `If-Match: "v<version>"` (or `"<version>"`) or `body.expectedVersion`.
+
+### 7.5 Special Module & Policy Rules for UI Integration
+
+- **Separated Privileged Flows:**
+  - **User Status vs. Role/Scope:** `PATCH /api/v1/users/:id` (`users:update`) strictly rejects `status`; user activation/lock/deactivation belongs solely to `users:change_status`.
+  - **PACS Profile vs. Status (`PRM-05`):** PACS profile editing uses `pacs:update_profile` and must never mutate `status`; operational status changes require `pacs:change_status`.
+  - **Asset Updates/Forwarding vs. Disposal (`CNF-04`):** Regular edits/transfers use `assets:update` / `assets:forward`; asset disposal is strictly separated under `assets:dispose`.
+  - **Bank Accounts Masked Default vs. Sensitive Reveal (`PRM-04`, `SEC-07`):** Default views (`bank_accounts:view`) return masked account details (`accountNumberEncrypted` excluded). Unmasking requires both `bank_accounts:view` and `bank_accounts:reveal_sensitive`, a justification `reason` (`>= 10` chars), optional step-up MFA readiness, audited `BANK_ACCOUNT_REVEALED` logging, and `Cache-Control: no-store` responses.
+- **`CEO_DRC` User Directory Projection (`PRM-07`):** When a `CEO_DRC` actor queries `GET /users` or `GET /users/:id`, `allowPermissions` and `denyPermissions` (as well as sensitive auth secrets) are excluded server-side.
+- **Strictly `SELF`-Scoped Notifications (`PRM-06`):** `notifications` queries are unconditionally scoped to `recipientUserId === req.auth.userId` for all 7 roles, including `CENTRAL_ADMIN`.
+- **Dual-Scope Official Files (`PRM-01`):** Official file visibility spans origin jurisdiction, current jurisdiction, current holder, department/district receiver, and prior participants (`filesPolicy` enforces `canForwardFile`, `canAcknowledgeFile`, `canReturnFile`).
