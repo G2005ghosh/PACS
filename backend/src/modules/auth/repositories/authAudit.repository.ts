@@ -1,4 +1,4 @@
-import { Types } from 'mongoose';
+import { Types, type ClientSession } from 'mongoose';
 import type { AuditAction, AuditOutcome, AuditSeverity } from '../../../types/auth.js';
 import { redactSecretsInText } from '../../../utils/redact.js';
 import {
@@ -163,7 +163,7 @@ export interface AuthAuditQueryFilter {
 }
 
 export interface AuthAuditRepository {
-  append(input: AppendAuthAuditInput): Promise<AuthAuditEventDocument>;
+  append(input: AppendAuthAuditInput, session?: ClientSession): Promise<AuthAuditEventDocument>;
   findByActorUserId(actorUserId: string, limit?: number): Promise<AuthAuditEventDocument[]>;
   findRecent(filter?: AuthAuditQueryFilter): Promise<AuthAuditEventDocument[]>;
 }
@@ -176,10 +176,12 @@ export function createAuthAuditRepository(
   }
 
   return {
-    async append(input: AppendAuthAuditInput): Promise<AuthAuditEventDocument> {
+    async append(
+      input: AppendAuthAuditInput,
+      session?: ClientSession,
+    ): Promise<AuthAuditEventDocument> {
       const AuthAuditEvent = getAuditModel();
-
-      return AuthAuditEvent.create({
+      const doc = {
         actorUserId: sanitizeOptionalObjectId(input.actorUserId),
         actorLoginId: input.actorLoginId ?? null,
         actorRole: input.actorRole ?? 'ANONYMOUS',
@@ -201,7 +203,17 @@ export function createAuthAuditRepository(
         userAgent: (input.userAgent ?? 'unknown').slice(0, 512),
         requestId: input.requestId ?? 'unknown',
         createdAt: input.createdAt ?? new Date(),
-      });
+      };
+
+      if (session !== undefined) {
+        const [created] = await AuthAuditEvent.create([doc], { session });
+        if (created === undefined) {
+          throw new Error('Failed to append audit event');
+        }
+        return created;
+      }
+
+      return AuthAuditEvent.create(doc);
     },
 
     async findByActorUserId(actorUserId: string, limit = 50): Promise<AuthAuditEventDocument[]> {

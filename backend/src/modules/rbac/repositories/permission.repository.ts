@@ -1,4 +1,5 @@
 import { Types } from 'mongoose';
+import { isStrictObjectId } from '../constants.js';
 import {
   requireRbacModels,
   type PermissionDocument,
@@ -73,12 +74,9 @@ export function createPermissionRepository(
 
     async upsertPermission(input: UpsertPermissionInput): Promise<PermissionDocument> {
       const Permission = getPermissionModel();
-      const actorId =
-        input.actorUserId !== undefined &&
-        input.actorUserId !== null &&
-        Types.ObjectId.isValid(input.actorUserId)
-          ? new Types.ObjectId(input.actorUserId)
-          : null;
+      const actorId = isStrictObjectId(input.actorUserId)
+        ? new Types.ObjectId(input.actorUserId)
+        : null;
 
       const doc = await Permission.findOneAndUpdate(
         { code: input.code, isDeleted: false },

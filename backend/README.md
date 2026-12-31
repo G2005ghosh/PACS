@@ -1,11 +1,10 @@
-# BFMS PACS — Backend (Phase 1 Foundation)
+# BFMS PACS — Backend (Phases 1–3: Foundation, Auth & RBAC/Data-Scope)
 
-> **Phase 1 Status:** Backend foundation scaffolding implemented (`Express`, `TypeScript strict + ESM`, `Zod` env/request validation, `Pino` structured logging, `Helmet`/`CORS`, `Mongoose` lifecycle manager, isolated `ioredis` queue & security clients, `BullMQ` 5-queue infrastructure, health probes, and graceful `30s` shutdown).
+> **Current Backend Status (Phases 1–3):** Foundation scaffolding (`Express`, `TypeScript strict + ESM`, `Zod` env/request validation, `Pino` structured logging, `Helmet`/`CORS`, `Mongoose` lifecycle manager, isolated `ioredis` queue & security clients, `BullMQ` 5-queue infrastructure, health probes, graceful `30s` shutdown), Phase 2 authentication/session lifecycle (`Argon2id + pepper`, asymmetric JWT + `kid`, rotating refresh tokens, CSRF, Redis rate limits & `jti` denylist, immutable auth audit logs), and Phase 3 server-side RBAC & unified Data-Scope Authorization (7 official SRS roles, 78-permission registry, `$and` query enforcement, 60s security Redis cache, and `/api/v1/permissions`, `/roles`, `/users` admin APIs — see Section 7) are implemented.
 >
 > **Important Boundaries:**
-> - **MongoDB Atlas, Redis, and S3-compatible object storage have NOT been provisioned yet.**
-> - Phase 1 intentionally contains **zero** authentication/JWT/OIDC handlers, **zero** RBAC/permission seeding, **zero** Mongoose business collections/schemas, **zero** payment integrations, and **zero** active background workers executing simulated jobs.
-> - Phase 2+ domain/auth implementation remains blocked until the remaining pending stakeholder & governance decisions are formally approved.
+> - **MongoDB Atlas, Redis, and S3-compatible object storage have NOT been provisioned yet** (automated tests run against deterministic in-memory mocks unless live services are configured).
+> - Phase 4+ domain business modules (uploads, complaints, solutions, masters, bank accounts, attendance, assets, files, reports), active BullMQ business workers, and payment integrations remain intentionally unimplemented.
 
 ---
 

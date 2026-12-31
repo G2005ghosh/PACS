@@ -1,4 +1,4 @@
-import { Types } from 'mongoose';
+import { Types, type ClientSession } from 'mongoose';
 import { ConflictError, ErrorCode } from '../../../shared/errors.js';
 import type { OfficialRole, ScopeType } from '../../../types/auth.js';
 import { isOfficialRole, isStrictObjectId } from '../constants.js';
@@ -21,6 +21,7 @@ export interface CreateRoleInput {
   isSystemRole?: boolean;
   isActive?: boolean;
   actorUserId?: string | null;
+  session?: ClientSession;
 }
 
 export interface UpdateRoleWithVersionInput {
@@ -32,6 +33,7 @@ export interface UpdateRoleWithVersionInput {
   defaultScopeType?: ScopeType;
   isActive?: boolean;
   actorUserId?: string | null;
+  session?: ClientSession;
 }
 
 export interface UpsertSystemRoleInput {
@@ -143,22 +145,30 @@ export function createRoleRepository(getConnection: RbacConnectionProvider): Rol
     async createRole(input: CreateRoleInput): Promise<RoleDocument> {
       const Role = getRoleModel();
       const actorId = toOptionalObjectId(input.actorUserId);
+      const roleDoc = {
+        code: input.code,
+        name: input.name,
+        description: input.description ?? '',
+        permissionCodes: [...input.permissionCodes],
+        defaultScopeType: input.defaultScopeType,
+        isSystemRole: input.isSystemRole ?? false,
+        isActive: input.isActive ?? true,
+        isDeleted: false,
+        version: 1,
+        schemaVersion: 1,
+        createdBy: actorId,
+        updatedBy: actorId,
+      };
 
       try {
-        return await Role.create({
-          code: input.code,
-          name: input.name,
-          description: input.description ?? '',
-          permissionCodes: [...input.permissionCodes],
-          defaultScopeType: input.defaultScopeType,
-          isSystemRole: input.isSystemRole ?? false,
-          isActive: input.isActive ?? true,
-          isDeleted: false,
-          version: 1,
-          schemaVersion: 1,
-          createdBy: actorId,
-          updatedBy: actorId,
-        });
+        if (input.session !== undefined) {
+          const [created] = await Role.create([roleDoc], { session: input.session });
+          if (created === undefined) {
+            throw new Error(`Failed to create role "${input.code}"`);
+          }
+          return created;
+        }
+        return await Role.create(roleDoc);
       } catch (err) {
         if (isDuplicateKeyError(err)) {
           throw new ConflictError(
@@ -206,7 +216,11 @@ export function createRoleRepository(getConnection: RbacConnectionProvider): Rol
           $set: setFields,
           $inc: { version: 1 },
         },
-        { new: true, runValidators: true },
+        {
+          new: true,
+          runValidators: true,
+          ...(input.session !== undefined ? { session: input.session } : {}),
+        },
       ).exec();
     },
 

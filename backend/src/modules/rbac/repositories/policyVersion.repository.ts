@@ -1,4 +1,4 @@
-import type { Connection } from 'mongoose';
+import type { ClientSession, Connection } from 'mongoose';
 import type { DatabaseConnectionLike } from '../../../database/mongoose.js';
 import { ErrorCode, ServiceUnavailableError } from '../../../shared/errors.js';
 import { RBAC_POLICY_VERSION_SETTING_KEY, RBAC_SYSTEM_SETTINGS_COLLECTION } from '../constants.js';
@@ -38,7 +38,10 @@ export type PolicyVersionConnectionProvider =
 export interface PolicyVersionRepository {
   getPolicyVersion(): Promise<number>;
   ensureInitialPolicyVersion(initialVersion?: number): Promise<number>;
-  bumpPolicyVersion(updatedBy?: string | null): Promise<number>;
+  bumpPolicyVersion(
+    updatedByOrSession?: string | null | ClientSession,
+    session?: ClientSession,
+  ): Promise<number>;
 }
 
 function isValidPolicyVersion(value: unknown): value is number {
@@ -162,7 +165,16 @@ export function createPolicyVersionRepository(
       return this.getPolicyVersion();
     },
 
-    async bumpPolicyVersion(updatedBy?: string | null): Promise<number> {
+    async bumpPolicyVersion(
+      updatedByOrSession?: string | null | ClientSession,
+      maybeSession?: ClientSession,
+    ): Promise<number> {
+      const updatedBy = typeof updatedByOrSession === 'string' ? updatedByOrSession : undefined;
+      const session =
+        maybeSession ??
+        (typeof updatedByOrSession === 'object' && updatedByOrSession !== null
+          ? updatedByOrSession
+          : undefined);
       const collection = getCollection();
       const now = new Date();
       const setPayload: Record<string, unknown> = {
@@ -180,7 +192,10 @@ export function createPolicyVersionRepository(
               $inc: { value: 1 },
               $set: setPayload,
             },
-            { returnDocument: 'after' },
+            {
+              returnDocument: 'after',
+              ...(session !== undefined ? { session } : {}),
+            },
           ),
         );
 
@@ -204,7 +219,11 @@ export function createPolicyVersionRepository(
                   : {}),
               },
             },
-            { upsert: true, returnDocument: 'after' },
+            {
+              upsert: true,
+              returnDocument: 'after',
+              ...(session !== undefined ? { session } : {}),
+            },
           ),
         );
 
@@ -213,7 +232,10 @@ export function createPolicyVersionRepository(
           return insertedValue;
         }
       } else if (typeof collection.updateOne === 'function') {
-        const existing = await collection.findOne({ key: RBAC_POLICY_VERSION_SETTING_KEY });
+        const existing = await collection.findOne(
+          { key: RBAC_POLICY_VERSION_SETTING_KEY },
+          session !== undefined ? { session } : undefined,
+        );
         if (existing === null || existing === undefined) {
           await collection.updateOne(
             { key: RBAC_POLICY_VERSION_SETTING_KEY },
@@ -229,7 +251,10 @@ export function createPolicyVersionRepository(
                   : {}),
               },
             },
-            { upsert: true },
+            {
+              upsert: true,
+              ...(session !== undefined ? { session } : {}),
+            },
           );
           return 2;
         }
@@ -240,7 +265,18 @@ export function createPolicyVersionRepository(
             $inc: { value: 1 },
             $set: setPayload,
           },
+          session !== undefined ? { session } : undefined,
         );
+        if (session !== undefined) {
+          const updatedDoc = await collection.findOne(
+            { key: RBAC_POLICY_VERSION_SETTING_KEY },
+            { session },
+          );
+          const updatedVal = updatedDoc?.['value'];
+          if (isValidPolicyVersion(updatedVal)) {
+            return updatedVal;
+          }
+        }
         return this.getPolicyVersion();
       }
 

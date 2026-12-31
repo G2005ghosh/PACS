@@ -140,8 +140,26 @@ export interface RbacAdminService {
 
 const IF_MATCH_VERSION_REGEX = /^(?:W\/)?"?(?:v)?([1-9]\d*)"?$/i;
 
+function isUnsupportedTransactionError(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) {
+    return false;
+  }
+  const candidate = err as { code?: unknown; codeName?: unknown; message?: unknown };
+  if (candidate.code === 20 || candidate.codeName === 'IllegalOperation') {
+    return true;
+  }
+  if (typeof candidate.message === 'string') {
+    const msg = candidate.message.toLowerCase();
+    return (
+      msg.includes('transaction numbers are only allowed on a replica set') ||
+      msg.includes('transactions are not supported')
+    );
+  }
+  return false;
+}
+
 function wrapUnexpectedDbError(logger: AppLogger, operation: string, err: unknown): never {
-  if (err instanceof AppError) {
+  if (err instanceof AppError || isUnsupportedTransactionError(err)) {
     throw err;
   }
   logger.error(
@@ -239,6 +257,29 @@ function normalizePermissionList(permissions: readonly string[], fieldName: stri
   return normalized;
 }
 
+function computeEffectivePermissions(
+  rolePermissions: readonly string[],
+  allowPermissions: readonly string[],
+  denyPermissions: readonly string[],
+): Set<string> {
+  const denySet = new Set<string>(denyPermissions);
+  const effective = new Set<string>();
+
+  for (const code of rolePermissions) {
+    if (isKnownPermissionCode(code) && !denySet.has(code)) {
+      effective.add(code);
+    }
+  }
+
+  for (const code of allowPermissions) {
+    if (isKnownPermissionCode(code) && !denySet.has(code)) {
+      effective.add(code);
+    }
+  }
+
+  return effective;
+}
+
 function escapeRegexLiteral(input: string): string {
   return input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -304,24 +345,6 @@ function toUserDirectoryDto(
   }
 
   return dto;
-}
-
-function isUnsupportedTransactionError(err: unknown): boolean {
-  if (typeof err !== 'object' || err === null) {
-    return false;
-  }
-  const candidate = err as { code?: unknown; codeName?: unknown; message?: unknown };
-  if (candidate.code === 20 || candidate.codeName === 'IllegalOperation') {
-    return true;
-  }
-  if (typeof candidate.message === 'string') {
-    const msg = candidate.message.toLowerCase();
-    return (
-      msg.includes('transaction numbers are only allowed on a replica set') ||
-      msg.includes('transactions are not supported')
-    );
-  }
-  return false;
 }
 
 async function runWithOptionalTransaction<T>(
@@ -925,53 +948,65 @@ export function createRbacAdminService(deps: RbacAdminServiceDeps): RbacAdminSer
         );
       }
 
-      let created: Awaited<ReturnType<RoleRepository['createRole']>>;
-      try {
-        created = await roleRepository.createRole({
-          code: body.code,
-          name: body.name,
-          description: body.description ?? '',
-          permissionCodes: normalizedPermissions,
-          defaultScopeType: body.defaultScopeType,
-          isSystemRole: true,
-          isActive: body.isActive ?? true,
-          actorUserId: actor.userId,
-        });
-      } catch (err) {
-        wrapUnexpectedDbError(logger, 'createRole', err);
-      }
+      const createdDto = await runWithOptionalTransaction(
+        getDatabaseConnection,
+        async (session) => {
+          let created: Awaited<ReturnType<RoleRepository['createRole']>>;
+          try {
+            created = await roleRepository.createRole({
+              code: body.code,
+              name: body.name,
+              description: body.description ?? '',
+              permissionCodes: normalizedPermissions,
+              defaultScopeType: body.defaultScopeType,
+              isSystemRole: true,
+              isActive: body.isActive ?? true,
+              actorUserId: actor.userId,
+              ...(session !== undefined ? { session } : {}),
+            });
+          } catch (err) {
+            wrapUnexpectedDbError(logger, 'createRole', err);
+          }
 
-      const createdDto = toRoleDto(created);
+          const dto = toRoleDto(created);
 
-      // Fail closed if administrative audit event cannot be written
-      const auditInput: AppendAuthAuditInput = {
-        actorUserId: actor.userId,
-        actorLoginId: actor.loginId,
-        actorRole: actor.roleCode,
-        action: RBAC_AUDIT_ACTIONS.ROLE_CREATED,
-        module: 'roles',
-        recordRef: 'Role',
-        recordId: createdDto.id,
-        districtId: actor.scope.districtId,
-        societyId: actor.scope.societyId,
-        pacsId: actor.scope.pacsId,
-        previousValue: null,
-        updatedValue: {
-          code: createdDto.code,
-          name: createdDto.name,
-          permissionCodes: createdDto.permissionCodes,
-          defaultScopeType: createdDto.defaultScopeType,
-          isActive: createdDto.isActive,
-          version: createdDto.version,
+          // Fail closed if administrative audit event cannot be written
+          const auditInput: AppendAuthAuditInput = {
+            actorUserId: actor.userId,
+            actorLoginId: actor.loginId,
+            actorRole: actor.roleCode,
+            action: RBAC_AUDIT_ACTIONS.ROLE_CREATED,
+            module: 'roles',
+            recordRef: 'Role',
+            recordId: dto.id,
+            districtId: actor.scope.districtId,
+            societyId: actor.scope.societyId,
+            pacsId: actor.scope.pacsId,
+            previousValue: null,
+            updatedValue: {
+              code: dto.code,
+              name: dto.name,
+              permissionCodes: dto.permissionCodes,
+              defaultScopeType: dto.defaultScopeType,
+              isActive: dto.isActive,
+              version: dto.version,
+            },
+            outcome: 'SUCCESS',
+            severity: 'HIGH',
+            ipAddress: requestContext.ipAddress,
+            userAgent: requestContext.userAgent,
+            requestId: requestContext.requestId,
+            createdAt: now(),
+          };
+          if (session !== undefined) {
+            await authAuditRepository.append(auditInput, session);
+          } else {
+            await authAuditRepository.append(auditInput);
+          }
+
+          return dto;
         },
-        outcome: 'SUCCESS',
-        severity: 'HIGH',
-        ipAddress: requestContext.ipAddress,
-        userAgent: requestContext.userAgent,
-        requestId: requestContext.requestId,
-        createdAt: now(),
-      };
-      await authAuditRepository.append(auditInput);
+      );
 
       return createdDto;
     },
@@ -1062,86 +1097,103 @@ export function createRbacAdminService(deps: RbacAdminServiceDeps): RbacAdminSer
         );
       }
 
-      let updated: Awaited<ReturnType<RoleRepository['updateRoleWithVersion']>>;
-      try {
-        updated = await roleRepository.updateRoleWithVersion({
-          roleId,
-          expectedVersion,
-          ...(body.name !== undefined ? { name: body.name } : {}),
-          ...(body.description !== undefined ? { description: body.description } : {}),
-          ...(nextPermissions !== undefined ? { permissionCodes: nextPermissions } : {}),
-          ...(body.defaultScopeType !== undefined
-            ? { defaultScopeType: body.defaultScopeType }
-            : {}),
-          ...(body.isActive !== undefined ? { isActive: body.isActive } : {}),
-          actorUserId: actor.userId,
-        });
-      } catch (err) {
-        wrapUnexpectedDbError(logger, 'updateRoleWithVersion', err);
-      }
+      const { updatedDto, nextPolicyVersion } = await runWithOptionalTransaction(
+        getDatabaseConnection,
+        async (session) => {
+          let updated: Awaited<ReturnType<RoleRepository['updateRoleWithVersion']>>;
+          try {
+            updated = await roleRepository.updateRoleWithVersion({
+              roleId,
+              expectedVersion,
+              ...(body.name !== undefined ? { name: body.name } : {}),
+              ...(body.description !== undefined ? { description: body.description } : {}),
+              ...(nextPermissions !== undefined ? { permissionCodes: nextPermissions } : {}),
+              ...(body.defaultScopeType !== undefined
+                ? { defaultScopeType: body.defaultScopeType }
+                : {}),
+              ...(body.isActive !== undefined ? { isActive: body.isActive } : {}),
+              actorUserId: actor.userId,
+              ...(session !== undefined ? { session } : {}),
+            });
+          } catch (err) {
+            wrapUnexpectedDbError(logger, 'updateRoleWithVersion', err);
+          }
 
-      if (updated === null) {
-        const refetched = await roleRepository.findById(roleId).catch(() => null);
-        if (refetched !== null) {
-          throw new ConflictError(
-            'Role has been modified by another administrator; refresh and retry',
-            ErrorCode.CONFLICT_STALE_VERSION,
-          );
-        }
-        throw new NotFoundError('Role not found');
-      }
+          if (updated === null) {
+            const refetched = await roleRepository.findById(roleId).catch(() => null);
+            if (refetched !== null) {
+              throw new ConflictError(
+                'Role has been modified by another administrator; refresh and retry',
+                ErrorCode.CONFLICT_STALE_VERSION,
+              );
+            }
+            throw new NotFoundError('Role not found');
+          }
 
-      let nextPolicyVersion: number;
-      try {
-        nextPolicyVersion = await policyVersionRepository.bumpPolicyVersion(actor.userId);
-      } catch (err) {
-        wrapUnexpectedDbError(logger, 'bumpPolicyVersionAfterRoleUpdate', err);
-      }
+          let bumpedPolicyVersion: number;
+          try {
+            bumpedPolicyVersion =
+              session !== undefined
+                ? await policyVersionRepository.bumpPolicyVersion(actor.userId, session)
+                : await policyVersionRepository.bumpPolicyVersion(actor.userId);
+          } catch (err) {
+            wrapUnexpectedDbError(logger, 'bumpPolicyVersionAfterRoleUpdate', err);
+          }
 
+          const dto = toRoleDto(updated);
+
+          // Fail closed if administrative audit event cannot be written
+          const auditInput: AppendAuthAuditInput = {
+            actorUserId: actor.userId,
+            actorLoginId: actor.loginId,
+            actorRole: actor.roleCode,
+            action: RBAC_AUDIT_ACTIONS.ROLE_PERMISSIONS_UPDATED,
+            module: 'roles',
+            recordRef: 'Role',
+            recordId: dto.id,
+            districtId: actor.scope.districtId,
+            societyId: actor.scope.societyId,
+            pacsId: actor.scope.pacsId,
+            previousValue: {
+              code: existing.code,
+              name: existing.name,
+              description: existing.description,
+              permissionCodes: [...existing.permissionCodes],
+              defaultScopeType: existing.defaultScopeType,
+              isActive: existing.isActive,
+              version: existing.version,
+            },
+            updatedValue: {
+              code: dto.code,
+              name: dto.name,
+              description: dto.description,
+              permissionCodes: dto.permissionCodes,
+              defaultScopeType: dto.defaultScopeType,
+              isActive: dto.isActive,
+              version: dto.version,
+              policyVersion: bumpedPolicyVersion,
+            },
+            outcome: 'SUCCESS',
+            severity: 'HIGH',
+            ipAddress: requestContext.ipAddress,
+            userAgent: requestContext.userAgent,
+            requestId: requestContext.requestId,
+            createdAt: now(),
+          };
+          if (session !== undefined) {
+            await authAuditRepository.append(auditInput, session);
+          } else {
+            await authAuditRepository.append(auditInput);
+          }
+
+          return { updatedDto: dto, nextPolicyVersion: bumpedPolicyVersion };
+        },
+      );
+
+      // Mutate Redis cache only after database transaction commits
       if (rbacCache !== undefined) {
         await rbacCache.bumpPolicyVersion(nextPolicyVersion);
       }
-
-      const updatedDto = toRoleDto(updated);
-
-      // Fail closed if administrative audit event cannot be written
-      await authAuditRepository.append({
-        actorUserId: actor.userId,
-        actorLoginId: actor.loginId,
-        actorRole: actor.roleCode,
-        action: RBAC_AUDIT_ACTIONS.ROLE_PERMISSIONS_UPDATED,
-        module: 'roles',
-        recordRef: 'Role',
-        recordId: updatedDto.id,
-        districtId: actor.scope.districtId,
-        societyId: actor.scope.societyId,
-        pacsId: actor.scope.pacsId,
-        previousValue: {
-          code: existing.code,
-          name: existing.name,
-          description: existing.description,
-          permissionCodes: [...existing.permissionCodes],
-          defaultScopeType: existing.defaultScopeType,
-          isActive: existing.isActive,
-          version: existing.version,
-        },
-        updatedValue: {
-          code: updatedDto.code,
-          name: updatedDto.name,
-          description: updatedDto.description,
-          permissionCodes: updatedDto.permissionCodes,
-          defaultScopeType: updatedDto.defaultScopeType,
-          isActive: updatedDto.isActive,
-          version: updatedDto.version,
-          policyVersion: nextPolicyVersion,
-        },
-        outcome: 'SUCCESS',
-        severity: 'HIGH',
-        ipAddress: requestContext.ipAddress,
-        userAgent: requestContext.userAgent,
-        requestId: requestContext.requestId,
-        createdAt: now(),
-      });
 
       return updatedDto;
     },
@@ -1434,6 +1486,45 @@ export function createRbacAdminService(deps: RbacAdminServiceDeps): RbacAdminSer
           }
         }
 
+        let previousRolePermissions: readonly string[];
+        if (nextRoleCode === targetUser.roleCode) {
+          previousRolePermissions = targetRole.permissionCodes;
+        } else {
+          let previousRole: Awaited<ReturnType<RoleRepository['findByCode']>>;
+          try {
+            previousRole = await roleRepository.findByCode(targetUser.roleCode);
+          } catch (err) {
+            wrapUnexpectedDbError(logger, 'findPreviousRoleForUserUpdate', err);
+          }
+          previousRolePermissions = previousRole?.permissionCodes ?? [];
+        }
+
+        const previousEffectivePermissions = computeEffectivePermissions(
+          previousRolePermissions,
+          targetUser.allowPermissions,
+          targetUser.denyPermissions,
+        );
+        const nextEffectivePermissions = computeEffectivePermissions(
+          targetRole.permissionCodes,
+          nextAllowPermissions,
+          nextDenyPermissions,
+        );
+
+        for (const perm of nextEffectivePermissions) {
+          if (!previousEffectivePermissions.has(perm) && !actorEffectivePermSet.has(perm)) {
+            await emitAccessDeniedBestEffort(cmd, {
+              module: 'users',
+              recordRef: 'User',
+              recordId: resolvedTargetId,
+              reason: `cross_privilege_escalation_effective_permission:${perm}`,
+            });
+            throw new ForbiddenError(
+              'Cannot grant or un-deny permissions outside your own effective permissions',
+              ErrorCode.FORBIDDEN,
+            );
+          }
+        }
+
         const withinActorScope = await isTargetScopeWithinActorScope(nextScope, actorScope);
         if (!withinActorScope) {
           await emitAccessDeniedBestEffort(cmd, {
@@ -1499,21 +1590,23 @@ export function createRbacAdminService(deps: RbacAdminServiceDeps): RbacAdminSer
             throw new NotFoundError('User not found');
           }
 
-          await sessionRepository.revokeAllByUserId(
-            resolvedTargetId,
-            SESSION_REVOKE_REASONS.SESSION_REVOKED,
-            timestamp,
-          );
-
-          if (rbacCache !== undefined) {
-            await rbacCache.invalidateUser(resolvedTargetId, undefined, targetUser.tokenVersion);
-            if (saved.tokenVersion !== targetUser.tokenVersion) {
-              await rbacCache.invalidateUser(resolvedTargetId, undefined, saved.tokenVersion);
-            }
+          if (session !== undefined) {
+            await sessionRepository.revokeAllByUserId(
+              resolvedTargetId,
+              SESSION_REVOKE_REASONS.SESSION_REVOKED,
+              timestamp,
+              session,
+            );
+          } else {
+            await sessionRepository.revokeAllByUserId(
+              resolvedTargetId,
+              SESSION_REVOKE_REASONS.SESSION_REVOKED,
+              timestamp,
+            );
           }
 
           // Fail closed if administrative audit event cannot be written
-          await authAuditRepository.append({
+          const auditInput: AppendAuthAuditInput = {
             actorUserId: actor.userId,
             actorLoginId: actor.loginId,
             actorRole: actor.roleCode,
@@ -1540,11 +1633,24 @@ export function createRbacAdminService(deps: RbacAdminServiceDeps): RbacAdminSer
             userAgent: cmd.requestContext.userAgent,
             requestId: cmd.requestContext.requestId,
             createdAt: timestamp,
-          });
+          };
+          if (session !== undefined) {
+            await authAuditRepository.append(auditInput, session);
+          } else {
+            await authAuditRepository.append(auditInput);
+          }
 
           return saved;
         },
       );
+
+      // Invalidate Redis cache only after database transaction commits
+      if (rbacCache !== undefined) {
+        await rbacCache.invalidateUser(resolvedTargetId, undefined, targetUser.tokenVersion);
+        if (updatedUser.tokenVersion !== targetUser.tokenVersion) {
+          await rbacCache.invalidateUser(resolvedTargetId, undefined, updatedUser.tokenVersion);
+        }
+      }
 
       return toUserDirectoryDto(updatedUser, actor.roleCode);
     },

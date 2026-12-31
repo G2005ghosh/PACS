@@ -136,23 +136,28 @@ describe('resolveUserScope & fail-closed boundaries', () => {
   it('enforces mandatory scope identifiers, rejects ALL for non-CENTRAL_ADMIN, and rejects empty CUSTOM / COURSE_ONLY with SCOPE_EMPTY_DENIED', async () => {
     // Non-CENTRAL_ADMIN with ALL scope -> 403 FORBIDDEN
     await expect(
-      resolveUserScope(
-        makePrincipal({ roleCode: 'CEO_DRC', scope: makeScope({ type: 'ALL' }) }),
-        { departmentLookup },
-      ),
+      resolveUserScope(makePrincipal({ roleCode: 'CEO_DRC', scope: makeScope({ type: 'ALL' }) }), {
+        departmentLookup,
+      }),
     ).rejects.toMatchObject({ statusCode: 403, code: ErrorCode.FORBIDDEN });
 
     // Missing required scope IDs -> 403 FORBIDDEN
     await expect(
       resolveUserScope(
-        makePrincipal({ roleCode: 'DISTRICT_USER', scope: makeScope({ type: 'DISTRICT', districtId: null }) }),
+        makePrincipal({
+          roleCode: 'DISTRICT_USER',
+          scope: makeScope({ type: 'DISTRICT', districtId: null }),
+        }),
         { departmentLookup },
       ),
     ).rejects.toMatchObject({ statusCode: 403, code: ErrorCode.FORBIDDEN });
 
     await expect(
       resolveUserScope(
-        makePrincipal({ roleCode: 'SOCIETY_ADMIN', scope: makeScope({ type: 'SOCIETY', societyId: null }) }),
+        makePrincipal({
+          roleCode: 'SOCIETY_ADMIN',
+          scope: makeScope({ type: 'SOCIETY', societyId: null }),
+        }),
         { departmentLookup },
       ),
     ).rejects.toMatchObject({ statusCode: 403, code: ErrorCode.FORBIDDEN });
@@ -310,7 +315,12 @@ describe('All 11 ScopedResourceType Mappings, Cross-Tenant Isolation & Special P
       makePrincipal({
         userId: ID_USER_1,
         roleCode: 'DISTRICT_USER',
-        scope: makeScope({ type: 'DISTRICT', districtId: ID_DIST_1, societyId: null, pacsId: null }),
+        scope: makeScope({
+          type: 'DISTRICT',
+          districtId: ID_DIST_1,
+          societyId: null,
+          pacsId: null,
+        }),
       }),
       { departmentLookup },
     );
@@ -318,7 +328,12 @@ describe('All 11 ScopedResourceType Mappings, Cross-Tenant Isolation & Special P
       makePrincipal({
         userId: ID_USER_1,
         roleCode: 'SOCIETY_ADMIN',
-        scope: makeScope({ type: 'SOCIETY', districtId: ID_DIST_1, societyId: ID_SOC_1, pacsId: null }),
+        scope: makeScope({
+          type: 'SOCIETY',
+          districtId: ID_DIST_1,
+          societyId: ID_SOC_1,
+          pacsId: null,
+        }),
       }),
       { departmentLookup },
     );
@@ -326,7 +341,12 @@ describe('All 11 ScopedResourceType Mappings, Cross-Tenant Isolation & Special P
       makePrincipal({
         userId: ID_USER_1,
         roleCode: 'PACS_USER',
-        scope: makeScope({ type: 'PACS', districtId: ID_DIST_1, societyId: ID_SOC_1, pacsId: ID_PACS_1 }),
+        scope: makeScope({
+          type: 'PACS',
+          districtId: ID_DIST_1,
+          societyId: ID_SOC_1,
+          pacsId: ID_PACS_1,
+        }),
       }),
       { departmentLookup },
     );
@@ -349,12 +369,12 @@ describe('All 11 ScopedResourceType Mappings, Cross-Tenant Isolation & Special P
     expect(buildScopeFilter(centralAdmin, 'notifications')).toEqual({
       recipientUserId: new Types.ObjectId(ID_USER_1),
     });
-    expect(
-      isDocumentInScope({ recipientUserId: ID_USER_1 }, centralAdmin, 'notifications'),
-    ).toBe(true);
-    expect(
-      isDocumentInScope({ recipientUserId: ID_USER_2 }, centralAdmin, 'notifications'),
-    ).toBe(false);
+    expect(isDocumentInScope({ recipientUserId: ID_USER_1 }, centralAdmin, 'notifications')).toBe(
+      true,
+    );
+    expect(isDocumentInScope({ recipientUserId: ID_USER_2 }, centralAdmin, 'notifications')).toBe(
+      false,
+    );
 
     // 2. Cross-district, cross-society, cross-PACS isolation on default operational records
     const docDist1Pacs1 = { districtId: ID_DIST_1, societyId: ID_SOC_1, pacsId: ID_PACS_1 };
@@ -365,14 +385,24 @@ describe('All 11 ScopedResourceType Mappings, Cross-Tenant Isolation & Special P
     expect(isDocumentInScope(docDist2Pacs2, districtUser, 'default')).toBe(false);
 
     expect(isDocumentInScope(docDist1Pacs1, societyAdmin, 'default')).toBe(true);
-    expect(isDocumentInScope({ districtId: ID_DIST_1, societyId: ID_SOC_2, pacsId: ID_PACS_2 }, societyAdmin, 'default')).toBe(false);
+    expect(
+      isDocumentInScope(
+        { districtId: ID_DIST_1, societyId: ID_SOC_2, pacsId: ID_PACS_2 },
+        societyAdmin,
+        'default',
+      ),
+    ).toBe(false);
 
     expect(isDocumentInScope(docDist1Pacs1, pacsUser, 'default')).toBe(true);
     expect(isDocumentInScope(docDist1Pacs2, pacsUser, 'default')).toBe(false);
 
     // 3. ECOURSE_USER operational isolation across resources
-    expect(isDocumentInScope({ _id: ID_COURSE_1, isDeleted: false }, ecourseUser, 'courses')).toBe(true);
-    expect(isDocumentInScope({ _id: ID_COURSE_2, isDeleted: false }, ecourseUser, 'courses')).toBe(false);
+    expect(isDocumentInScope({ _id: ID_COURSE_1, isDeleted: false }, ecourseUser, 'courses')).toBe(
+      true,
+    );
+    expect(isDocumentInScope({ _id: ID_COURSE_2, isDeleted: false }, ecourseUser, 'courses')).toBe(
+      false,
+    );
     expect(isDocumentInScope({ courseId: ID_COURSE_1 }, ecourseUser, 'default')).toBe(true);
     expect(isDocumentInScope({ districtId: ID_DIST_1 }, ecourseUser, 'default')).toBe(false);
 
@@ -397,23 +427,67 @@ describe('All 11 ScopedResourceType Mappings, Cross-Tenant Isolation & Special P
     }
 
     // 4. Master resources: districts, societies, pacs, departments, roles, users
-    expect(isDocumentInScope({ _id: ID_DIST_1, isDeleted: false }, districtUser, 'districts')).toBe(true);
-    expect(isDocumentInScope({ _id: ID_DIST_2, isDeleted: false }, districtUser, 'districts')).toBe(false);
+    expect(isDocumentInScope({ _id: ID_DIST_1, isDeleted: false }, districtUser, 'districts')).toBe(
+      true,
+    );
+    expect(isDocumentInScope({ _id: ID_DIST_2, isDeleted: false }, districtUser, 'districts')).toBe(
+      false,
+    );
 
-    expect(isDocumentInScope({ _id: ID_SOC_1, districtId: ID_DIST_1, isDeleted: false }, societyAdmin, 'societies')).toBe(true);
-    expect(isDocumentInScope({ _id: ID_SOC_2, districtId: ID_DIST_1, isDeleted: false }, societyAdmin, 'societies')).toBe(false);
+    expect(
+      isDocumentInScope(
+        { _id: ID_SOC_1, districtId: ID_DIST_1, isDeleted: false },
+        societyAdmin,
+        'societies',
+      ),
+    ).toBe(true);
+    expect(
+      isDocumentInScope(
+        { _id: ID_SOC_2, districtId: ID_DIST_1, isDeleted: false },
+        societyAdmin,
+        'societies',
+      ),
+    ).toBe(false);
 
-    expect(isDocumentInScope({ _id: ID_PACS_1, societyId: ID_SOC_1, districtId: ID_DIST_1, isDeleted: false }, pacsUser, 'pacs')).toBe(true);
-    expect(isDocumentInScope({ _id: ID_PACS_2, societyId: ID_SOC_1, districtId: ID_DIST_1, isDeleted: false }, pacsUser, 'pacs')).toBe(false);
+    expect(
+      isDocumentInScope(
+        { _id: ID_PACS_1, societyId: ID_SOC_1, districtId: ID_DIST_1, isDeleted: false },
+        pacsUser,
+        'pacs',
+      ),
+    ).toBe(true);
+    expect(
+      isDocumentInScope(
+        { _id: ID_PACS_2, societyId: ID_SOC_1, districtId: ID_DIST_1, isDeleted: false },
+        pacsUser,
+        'pacs',
+      ),
+    ).toBe(false);
 
-    expect(isDocumentInScope({ districtId: ID_DIST_1, isDeleted: false }, districtUser, 'departments')).toBe(true);
-    expect(isDocumentInScope({ districtId: ID_DIST_2, isDeleted: false }, districtUser, 'departments')).toBe(false);
+    expect(
+      isDocumentInScope({ districtId: ID_DIST_1, isDeleted: false }, districtUser, 'departments'),
+    ).toBe(true);
+    expect(
+      isDocumentInScope({ districtId: ID_DIST_2, isDeleted: false }, districtUser, 'departments'),
+    ).toBe(false);
 
     expect(buildScopeFilter(centralAdmin, 'roles')).toEqual({ isDeleted: false });
     expect(buildScopeFilter(districtUser, 'roles')).toEqual({ _id: { $in: [] } });
 
-    expect(isDocumentInScope({ 'scope': { districtId: ID_DIST_1 }, isDeleted: false }, districtUser, 'users')).toBe(true);
-    expect(isDocumentInScope({ 'scope': { districtId: ID_DIST_2 }, isDeleted: false }, districtUser, 'users')).toBe(false);
+    expect(
+      isDocumentInScope(
+        { scope: { districtId: ID_DIST_1 }, isDeleted: false },
+        districtUser,
+        'users',
+      ),
+    ).toBe(true);
+    expect(
+      isDocumentInScope(
+        { scope: { districtId: ID_DIST_2 }, isDeleted: false },
+        districtUser,
+        'users',
+      ),
+    ).toBe(false);
   });
 
   it('enforces PRM-01 files dual-scope and filesPolicy (canForwardFile, canAcknowledgeFile, canReturnFile)', async () => {
@@ -531,14 +605,24 @@ describe('All 11 ScopedResourceType Mappings, Cross-Tenant Isolation & Special P
     const pacsScope = await resolveUserScope(
       makePrincipal({
         roleCode: 'PACS_USER',
-        scope: makeScope({ type: 'PACS', districtId: ID_DIST_1, societyId: ID_SOC_1, pacsId: ID_PACS_1 }),
+        scope: makeScope({
+          type: 'PACS',
+          districtId: ID_DIST_1,
+          societyId: ID_SOC_1,
+          pacsId: ID_PACS_1,
+        }),
       }),
       { departmentLookup },
     );
     const societyScope = await resolveUserScope(
       makePrincipal({
         roleCode: 'SOCIETY_ADMIN',
-        scope: makeScope({ type: 'SOCIETY', districtId: ID_DIST_1, societyId: ID_SOC_1, pacsId: null }),
+        scope: makeScope({
+          type: 'SOCIETY',
+          districtId: ID_DIST_1,
+          societyId: ID_SOC_1,
+          pacsId: null,
+        }),
       }),
       { departmentLookup },
     );
@@ -551,13 +635,43 @@ describe('All 11 ScopedResourceType Mappings, Cross-Tenant Isolation & Special P
     );
 
     // PACS sees only ownerType='PACS' with matching pacsId (not SOCIETY or OTHER accounts)
-    expect(isDocumentInScope({ ownerType: 'PACS', pacsId: ID_PACS_1, societyId: ID_SOC_1, districtId: ID_DIST_1 }, pacsScope, 'bank_accounts')).toBe(true);
-    expect(isDocumentInScope({ ownerType: 'SOCIETY', pacsId: null, societyId: ID_SOC_1, districtId: ID_DIST_1 }, pacsScope, 'bank_accounts')).toBe(false);
+    expect(
+      isDocumentInScope(
+        { ownerType: 'PACS', pacsId: ID_PACS_1, societyId: ID_SOC_1, districtId: ID_DIST_1 },
+        pacsScope,
+        'bank_accounts',
+      ),
+    ).toBe(true);
+    expect(
+      isDocumentInScope(
+        { ownerType: 'SOCIETY', pacsId: null, societyId: ID_SOC_1, districtId: ID_DIST_1 },
+        pacsScope,
+        'bank_accounts',
+      ),
+    ).toBe(false);
 
     // SOCIETY sees PACS & SOCIETY under its societyId, NEVER OTHER
-    expect(isDocumentInScope({ ownerType: 'SOCIETY', societyId: ID_SOC_1, districtId: ID_DIST_1 }, societyScope, 'bank_accounts')).toBe(true);
-    expect(isDocumentInScope({ ownerType: 'PACS', societyId: ID_SOC_1, pacsId: ID_PACS_1, districtId: ID_DIST_1 }, societyScope, 'bank_accounts')).toBe(true);
-    expect(isDocumentInScope({ ownerType: 'OTHER', societyId: ID_SOC_1, districtId: ID_DIST_1 }, societyScope, 'bank_accounts')).toBe(false);
+    expect(
+      isDocumentInScope(
+        { ownerType: 'SOCIETY', societyId: ID_SOC_1, districtId: ID_DIST_1 },
+        societyScope,
+        'bank_accounts',
+      ),
+    ).toBe(true);
+    expect(
+      isDocumentInScope(
+        { ownerType: 'PACS', societyId: ID_SOC_1, pacsId: ID_PACS_1, districtId: ID_DIST_1 },
+        societyScope,
+        'bank_accounts',
+      ),
+    ).toBe(true);
+    expect(
+      isDocumentInScope(
+        { ownerType: 'OTHER', societyId: ID_SOC_1, districtId: ID_DIST_1 },
+        societyScope,
+        'bank_accounts',
+      ),
+    ).toBe(false);
 
     // validateBankAccountOwnerScope requires non-null owner hierarchy IDs
     expect(
@@ -569,14 +683,21 @@ describe('All 11 ScopedResourceType Mappings, Cross-Tenant Isolation & Special P
       }).ownerType,
     ).toBe('PACS');
     expect(() =>
-      validateBankAccountOwnerScope({ ownerType: 'PACS', districtId: ID_DIST_1, societyId: ID_SOC_1, pacsId: null }),
+      validateBankAccountOwnerScope({
+        ownerType: 'PACS',
+        districtId: ID_DIST_1,
+        societyId: ID_SOC_1,
+        pacsId: null,
+      }),
     ).toThrow();
     expect(() =>
-      validateBankAccountOwnerScope({ ownerType: 'SOCIETY', districtId: ID_DIST_1, societyId: null }),
+      validateBankAccountOwnerScope({
+        ownerType: 'SOCIETY',
+        districtId: ID_DIST_1,
+        societyId: null,
+      }),
     ).toThrow();
-    expect(() =>
-      validateBankAccountOwnerScope({ ownerType: 'OTHER', districtId: null }),
-    ).toThrow();
+    expect(() => validateBankAccountOwnerScope({ ownerType: 'OTHER', districtId: null })).toThrow();
 
     // Masked default projection excludes accountNumberEncrypted
     expect(BANK_ACCOUNT_SAFE_PROJECTION).toEqual({ accountNumberEncrypted: 0 });
@@ -590,7 +711,10 @@ describe('All 11 ScopedResourceType Mappings, Cross-Tenant Isolation & Special P
       pacsId: ID_PACS_1,
       accountNumberEncrypted: 'enc:123456789012',
     };
-    const centralPrincipal = makePrincipal({ roleCode: 'CENTRAL_ADMIN', scope: makeScope({ type: 'ALL' }) });
+    const centralPrincipal = makePrincipal({
+      roleCode: 'CENTRAL_ADMIN',
+      scope: makeScope({ type: 'ALL' }),
+    });
 
     // Missing reveal permission -> 403
     expect(() =>

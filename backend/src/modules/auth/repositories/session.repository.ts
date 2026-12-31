@@ -1,4 +1,4 @@
-import { Types } from 'mongoose';
+import { Types, type ClientSession } from 'mongoose';
 import type { AuthSessionDto, SessionRevokeReason } from '../../../types/auth.js';
 import { SESSION_REVOKE_REASONS } from '../constants.js';
 import {
@@ -66,7 +66,12 @@ export interface SessionRepository {
     now: Date,
   ): Promise<boolean>;
   revokeFamily(tokenFamilyId: string, reason: SessionRevokeReason, now: Date): Promise<number>;
-  revokeAllByUserId(userId: string, reason: SessionRevokeReason, now: Date): Promise<number>;
+  revokeAllByUserId(
+    userId: string,
+    reason: SessionRevokeReason,
+    now: Date,
+    session?: ClientSession,
+  ): Promise<number>;
   touchLastActivity(sessionId: string, at: Date): Promise<void>;
 }
 
@@ -309,16 +314,24 @@ export function createSessionRepository(getConnection: AuthConnectionProvider): 
       userId: string,
       reason: SessionRevokeReason,
       now: Date,
+      session?: ClientSession,
     ): Promise<number> {
       const Session = getSessionModel();
       if (!Types.ObjectId.isValid(userId)) {
         return 0;
       }
 
-      const result = await Session.updateMany(
-        { userId, revokedAt: null },
-        { $set: { revokedAt: now, revokedReason: reason } },
-      ).exec();
+      const result =
+        session !== undefined
+          ? await Session.updateMany(
+              { userId, revokedAt: null },
+              { $set: { revokedAt: now, revokedReason: reason } },
+              { session },
+            ).exec()
+          : await Session.updateMany(
+              { userId, revokedAt: null },
+              { $set: { revokedAt: now, revokedReason: reason } },
+            ).exec();
 
       return result.modifiedCount;
     },

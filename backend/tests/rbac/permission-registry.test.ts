@@ -341,10 +341,7 @@ describe('RBAC Mongoose Schemas, Indexes & seedRbacMetadata', () => {
         roleStore.set(created.code, created);
         return created;
       },
-      findOneAndUpdate(
-        filter: { _id: Types.ObjectId },
-        update: { $set: Partial<RoleRecord> },
-      ) {
+      findOneAndUpdate(filter: { _id: Types.ObjectId }, update: { $set: Partial<RoleRecord> }) {
         return {
           exec: async () => {
             for (const role of roleStore.values()) {
