@@ -56,7 +56,7 @@ All **21 SRS tables** are preserved 1:1 as collections, plus supporting security
 | +3 | *(Supporting)* | `upload_rows` | Row-level validation & rejected row correction |
 | +4 | *(Supporting)* | `attachments` | File metadata pointing to object storage |
 | +5 | *(Supporting)* | `notification_rules` | Admin-configurable alert rules (`FR-026`) |
-| +6 | *(Supporting)* | `report_jobs` | Async Excel/PDF export jobs & history (`FR-032`, `FR-034`) |
+| +6 | *(Supporting)* | `report_jobs` | Durable async Excel/PDF export job history & outage reconciliation (`FR-032`, `FR-034`) paired with BullMQ + Redis |
 | +7 | *(Supporting)* | `system_settings` | Timeouts, reporting periods, SLA thresholds (`FR-084`, `FR-086`) |
 | +8 | *(Supporting)* | `counters` | Atomic sequence generator for human-readable IDs |
 | +9 | *(Supporting — `REQ-01`)* | `departments` | Department master referenced by users, complaints, assets & files |
@@ -108,7 +108,7 @@ erDiagram
   - *Index:* Partial unique `{ code: 1 }`, `{ module: 1 }`.
 - **`roles`**: `_id`, `code` (unique partial), `name`, `description`, `permissionCodes` (`[String]`), `defaultScopeType` (`enum: ALL|SOCIETY|DISTRICT|PACS|DEPARTMENT|COURSE_ONLY|SELF|CUSTOM`), `isSystemRole` (`Boolean`), `isActive`.  
   - *Index:* Partial unique `{ code: 1 }`.
-- **`users`**: `_id`, `loginId` (unique partial lowercase string), `fullName`, `email` (partial unique when string & not deleted), `mobile`, `passwordHash` (Argon2id string, `select: false`), **`passwordHistory`** (`[{ hash: String, changedAt: Date }]`, `select: false`, capped at last 5 — `DB-02`), `passwordChangedAt`, `mustChangePassword` (`Boolean`), **`tokenVersion`** (`Int32`, default `1`, incremented on logout-all, password reset, deactivation, or role/scope change — `DB-03`), `roleId` (`ObjectId -> roles`), `roleCode` (string), `allowPermissions` (`[String]`), `denyPermissions` (`[String]`), **`scope`**: `{ type, districtId, societyId, pacsId, departmentId, districtIds[], societyIds[], pacsIds[], assignedCourseIds[] }`, `status` (`ACTIVE|LOCKED|DEACTIVATED`), `failedLoginAttempts` (`Int`), `lockUntil` (`Date|null`), `lastLoginAt` (`Date|null`), audit & concurrency fields.  
+- **`users`**: `_id`, `loginId` (unique partial lowercase string), `fullName`, `email` (partial unique when string & not deleted), `mobile`, `passwordHash` (Argon2id string with unique CSPRNG salt + separately managed pepper, `select: false`), `pepperVersion` (`Int32`, default `1`), **`passwordHistory`** (`[{ hash: String, pepperVersion: Int32, changedAt: Date }]`, `select: false`, capped at last 5 — `DB-02`), `passwordChangedAt`, `mustChangePassword` (`Boolean`), **`tokenVersion`** (`Int32`, default `1`, incremented on logout-all, password reset, deactivation, or role/scope change — `DB-03`), `roleId` (`ObjectId -> roles`), `roleCode` (string), `allowPermissions` (`[String]`), `denyPermissions` (`[String]`), **`scope`**: `{ type, districtId, societyId, pacsId, departmentId, districtIds[], societyIds[], pacsIds[], assignedCourseIds[] }`, optional future `ssoLinks` metadata (`[{ provider: String /* TBD */, subject: String, linkedAt: Date, linkedBy: ObjectId, enabled: Boolean }]` — disabled unless explicitly admin-mapped; never grants JIT privileges), `status` (`ACTIVE|LOCKED|DEACTIVATED`), `failedLoginAttempts` (`Int`), `lockUntil` (`Date|null`), `lastLoginAt` (`Date|null`), audit & concurrency fields.
   - *Indexes:* Partial unique `{ loginId: 1 }` (`isDeleted: false`), Partial unique `{ email: 1 }` (`isDeleted: false, email: { $type: "string" }`), `{ roleCode: 1, status: 1 }`, `{ "scope.districtId": 1, "scope.societyId": 1, "scope.pacsId": 1, "scope.departmentId": 1 }`.
 - **`sessions`**: `_id`, `userId`, `refreshTokenHash` (SHA-256 unique), `tokenFamilyId`, `ipAddress`, `userAgent`, `createdAt`, `lastActivityAt`, `expiresAt`, `revokedAt`, `revokedReason`.  
   - *Indexes:* Unique `{ refreshTokenHash: 1 }`, `{ userId: 1, revokedAt: 1 }`, TTL `{ expiresAt: 1 }` (`expireAfterSeconds: 0`).
@@ -176,8 +176,8 @@ erDiagram
   - *Indexes:* `{ fileObjectId: 1, movedAt: 1 }`, `{ toUserId: 1, acknowledgedAt: 1 }`.
 
 ### 4.8 Reporting, System Settings & Audit Logs
-- **`report_jobs`**: `_id`, `reportType`, `format` (`EXCEL|PDF`), `filters` (Mixed), `scopeApplied` (Mixed — frozen snapshot of requester's scope), `requestedBy`, `status` (`QUEUED|PROCESSING|COMPLETED|FAILED`), `attachmentId` (generated file), `errorMessage`, `createdAt`, `completedAt`, `expiresAt`.  
-  - *Indexes:* `{ requestedBy: 1, createdAt: -1 }`, TTL `{ expiresAt: 1 }`.
+- **`report_jobs`**: `_id`, `bullmqJobId` (string, deterministic e.g. `export:<reportJobId>`, nullable until enqueued), `reportType`, `format` (`EXCEL|PDF`), `filters` (Mixed), `scopeApplied` (Mixed — frozen snapshot of requester's scope), `requestedBy`, `status` (`QUEUED|PROCESSING|COMPLETED|FAILED`), `attachmentId` (generated file), `errorMessage`, `createdAt`, `completedAt`, `expiresAt`. Serves as the durable MongoDB job history & audit record paired with **BullMQ + Redis** queue execution (`ADR-04`), enabling `QUEUED` outage reconciliation if Redis is transiently unavailable at request time.
+  - *Indexes:* `{ requestedBy: 1, createdAt: -1 }`, `{ status: 1, createdAt: 1 }`, TTL `{ expiresAt: 1 }`.
 - **`system_settings`**: `_id`, `key` (unique, e.g. `session.inactivityTimeoutMinutes`, `reporting.currentPeriod`, `sla.complaintDays`), `value` (Mixed), `description`, `isPublic` (`Boolean`), `updatedBy`, `updatedAt`.
 - **`audit_logs`** *(Append-Only, Immutable — `SEC-02`)*: `_id`, `actorUserId`, `actorLoginId`, `actorRole`, `action`, `module`, `recordRef`, `recordId`, `districtId`, `societyId`, `pacsId`, `previousValue` (Mixed — redacted of secrets/full bank numbers), `updatedValue` (Mixed — redacted), `outcome` (`SUCCESS|DENIED|FAILED`), `reason`, `ipAddress`, `userAgent`, `requestId`, `createdAt`.  
   - *Indexes:* `{ createdAt: -1 }`, `{ module: 1, recordRef: 1, createdAt: -1 }`, `{ actorUserId: 1, createdAt: -1 }`, `{ outcome: 1, createdAt: -1 }`.
@@ -221,9 +221,10 @@ All core collections enforce `$jsonSchema` (`validationLevel: "strict"`, `valida
 // 1. users ($jsonSchema)
 {
   bsonType: "object",
-  required: ["loginId", "fullName", "passwordHash", "tokenVersion", "roleId", "roleCode", "scope", "status", "isDeleted", "version", "createdAt"],
+  required: ["loginId", "fullName", "passwordHash", "pepperVersion", "tokenVersion", "roleId", "roleCode", "scope", "status", "isDeleted", "version", "createdAt"],
   properties: {
     loginId: { bsonType: "string", minLength: 3, maxLength: 64 },
+    pepperVersion: { bsonType: "int", minimum: 1 },
     tokenVersion: { bsonType: "int", minimum: 1 },
     status: { enum: ["ACTIVE", "LOCKED", "DEACTIVATED"] },
     isDeleted: { bsonType: "bool" },
@@ -311,6 +312,6 @@ All core collections enforce `$jsonSchema` (`validationLevel: "strict"`, `valida
 | **ADR-01** | Approve **MongoDB Atlas** (`Node.js` + `Express` + `TypeScript` + `Mongoose`) with formal SRS §6 relational-DB deviation waiver | (A) MongoDB Atlas (owner-selected stack) · (B) PostgreSQL | **A** — with `DB-04` FK checks, `DB-05` ACID TXs, `DB-06` `$jsonSchema` (`docs/19`) | **PROPOSED — NOT APPROVED** *(SRS §6 waiver pending)* |
 | **ADR-02** | **MongoDB Atlas Tier** for multi-document ACID transactions & continuous backups | (A) M0 Sandbox (dev only) · (B) M10+ Dedicated (staging/prod) | **A** for dev, **B** for UAT/prod (point-in-time recovery + VPC peering) | Pending Approval |
 | **ADR-03** | **Attachment & Export Storage** | (A) MongoDB GridFS · (B) S3-compatible private Object Storage (AWS S3 / GCS / Cloudflare R2) | **B** — signed short-lived URLs, versioning, lower DB size/backup cost | Pending Approval |
-| **ADR-04** | **Background Jobs / Cron** (Attendance sync, overdue reminders, large Excel/PDF exports) | (A) Node worker + MongoDB job collection (no Redis) · (B) BullMQ + Redis | **A** for initial launch (simpler infra), upgrade to **B** if load grows | Pending Approval |
+| **ADR-04** | **Background Jobs / Cron** (Attendance sync, overdue reminders, large Excel/PDF exports) | (A) Node worker + MongoDB job collection (no Redis) · (B) **BullMQ + Redis** (with MongoDB `report_jobs`/`api_logs` durable history) | **B** — BullMQ + Redis for retries, backoff, DLQ & Redis distributed locks, paired with MongoDB durable history (`docs/07`) | **APPROVED** *(Project-Owner Technical Direction — Redis not yet provisioned)* |
 | **ADR-05** | **e-Course Module Schema** | (A) Defer until SRS defined · (B) Design now | **A** — do not invent unapproved business rules (`UQ-02`) | Pending Approval |
 | **ADR-06** | **Future Razorpay Integration Boundary** | (A) Isolated dormant interface only (no routes/keys/UI) · (B) Install SDK now | **A** — strictly honors User Rule 6 & SRS §13 | Pending Approval |

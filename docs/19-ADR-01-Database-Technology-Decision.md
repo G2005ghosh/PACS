@@ -6,7 +6,7 @@
 **Decision Status:** **`PROPOSED — NOT APPROVED`** *(Awaiting formal Stakeholder / Department / Technical Lead sign-off)*  
 **Implementation Status:** **0% — Zero database code, models, or connections exist in `backend/`**
 
-> **Owner Direction (2026-12-30):** The project owner selected **MongoDB Atlas** (`Node.js` + `Express.js` + `TypeScript` + `MongoDB Atlas` + `Mongoose`) as the proposed backend stack. This document is updated to reflect **Option A — MongoDB Atlas** as the proposed architecture, while keeping the formal status **`PROPOSED — NOT APPROVED`** until the required SRS §6 deviation waiver and stakeholder approvals are signed off.
+> **Owner Direction (2026-12-30):** The project owner selected **MongoDB Atlas** (`Node.js` + `Express.js` + `TypeScript` + `MongoDB Atlas` + `Mongoose` + `Redis` + `BullMQ`) as the proposed backend stack. `ADR-04` (**BullMQ + Redis**) is **`APPROVED`** under project-owner technical direction, while neither **Redis** nor **MongoDB Atlas** has been provisioned yet. This document is updated to reflect **Option A — MongoDB Atlas** as the proposed database architecture, while keeping the formal `ADR-01` status **`PROPOSED — NOT APPROVED`** until the required SRS §6 deviation waiver and stakeholder approvals are signed off.
 
 ---
 
@@ -15,7 +15,7 @@
 An unresolved architectural conflict (`CNF-01` / `ADR-01` / `UQ-03`) exists between the original Software Requirements Specification and the proposed implementation stack:
 
 1. **Original SRS Mandate ([BFMS_Pacs_System.docx](file:///d:/PC/Blogs/pacs/BFMS_Pacs_System.docx), §6):** Explicitly requires *"a normalized relational database structure"* listing 21 normalized tables with primary keys, relationships, audit metadata, controlled deletion, and sensitive data protection.
-2. **Proposed Implementation Stack ([04-MongoDB-Database-Architecture.md](file:///d:/PC/Blogs/pacs/docs/04-MongoDB-Database-Architecture.md)):** Proposes **MongoDB Atlas** (document-oriented NoSQL) mapping those 21 SRS tables + 10 supporting collections + 1 inactive future Razorpay boundary.
+2. **Proposed Implementation Stack ([04-MongoDB-Database-Architecture.md](file:///d:/PC/Blogs/pacs/docs/04-MongoDB-Database-Architecture.md), [07-System-Architecture-API-and-Dev-Plan.md](file:///d:/PC/Blogs/pacs/docs/07-System-Architecture-API-and-Dev-Plan.md)):** Proposes **MongoDB Atlas** (document-oriented NoSQL) mapping those 21 SRS tables + 10 supporting collections + 1 inactive future Razorpay boundary, alongside **Redis + BullMQ** (`ADR-04`, **`APPROVED`** under project-owner technical direction; neither MongoDB Atlas nor Redis is provisioned).
 3. **Current Audit Blocking Status ([08-Final-Architecture-Consistency-Audit.md](file:///d:/PC/Blogs/pacs/docs/08-Final-Architecture-Consistency-Audit.md), [10-Pre-Prototype-Readiness-and-Action-Plan.md](file:///d:/PC/Blogs/pacs/docs/10-Pre-Prototype-Readiness-and-Action-Plan.md)):** Backend development is blocked until `ADR-01` is formally decided and signed off (SRS §14 Approval Checklist).
 
 ---
@@ -99,8 +99,8 @@ If stakeholders select **PostgreSQL**, the existing design in [04-MongoDB-Databa
 
 ## 5. Technical Recommendation & Formal SRS §6 Deviation / Waiver
 
-### Selected Proposed Architecture: **Option A — MongoDB Atlas (`Node.js` + `Express.js` + `TypeScript` + `Mongoose`)**
-Per the project owner's technology direction, the backend will target **MongoDB Atlas** with **TypeScript + Express.js + Mongoose**.
+### Selected Proposed Architecture: **Option A — MongoDB Atlas (`Node.js` + `Express.js` + `TypeScript` + `MongoDB Atlas` + `Mongoose` + `Redis` + `BullMQ`)**
+Per the project owner's technology direction, the backend will target **MongoDB Atlas** with **TypeScript + Express.js + Mongoose + Redis + BullMQ** (`ADR-04` **BullMQ + Redis** is **`APPROVED`** under project-owner technical direction; neither MongoDB Atlas nor Redis is provisioned yet).
 
 > [!WARNING]
 > **Explicit SRS §6 Deviation Statement:**  
@@ -110,7 +110,7 @@ Per the project owner's technology direction, the backend will target **MongoDB 
 | Item | Detail |
 |---|---|
 | **SRS Clause** | `BFMS_Pacs_System.docx` §6 & §6.1–§6.2 (*Normalized relational database structure*, 21 tables) |
-| **Proposed Stack** | `Node.js` + `Express.js` + `TypeScript` + `MongoDB Atlas` (M10+ Replica Set) + `Mongoose` |
+| **Proposed Stack** | `Node.js` + `Express.js` + `TypeScript` + `MongoDB Atlas` (M10+ Replica Set, not yet provisioned) + `Mongoose` + `Redis` + `BullMQ` (`ADR-04` `APPROVED`, Redis not yet provisioned) |
 | **Consequences & Relational Guarantees Moved to Application/Schema Layer** | 1. **No native Foreign Keys:** Express service layer + Mongoose pre-checks must enforce parent existence, scope consistency (`pacs.societyId === societyId`), and `DB-04` child-reference soft-delete guards.<br>2. **ACID Transactions:** Multi-document writes (`DB-05`) require MongoDB Atlas **M10+** replica-set transactions.<br>3. **Schema Strictness:** MongoDB native `$jsonSchema` (`DB-06`) + Zod request validation enforce field types and `PRM-04` invariants.<br>4. **Unique Keys with Soft Delete:** Partial unique indexes (`isDeleted: false`, `DB-01`) prevent deleted records from blocking new codes.<br>5. **Immutable Audit & History:** Dedicated append-only collections + custom Atlas DB role (`find` + `insert` only, `SEC-02`). |
 | **Approval Required From** | Project Manager, Department / Nodal Officer, Technical Lead |
 | **Status** | **`PROPOSED — NOT APPROVED`** |
@@ -141,7 +141,7 @@ PostgreSQL was evaluated as a relational alternative matching SRS §6 natively w
 | `docs/00-Executive-Summary-and-Approval-Checklist.md` | Mark `ADR-01 = MongoDB Atlas` approved, confirm `ADR-02` (`M10+` recommendation) | Mark `ADR-01 = PostgreSQL` |
 | `docs/04-MongoDB-Database-Architecture.md` | Keep as primary DB spec (`DB-04`–`10` resolved; `DB-08` pending `UQ-07`, `DB-11` pending `UQ-12`) | Archive `docs/04` and author `04B-PostgreSQL-Database-Architecture.md` |
 | `docs/06-Security-Architecture.md` | Keep MongoDB/Atlas custom `find`+`insert` role (`SEC-02`) & `SEC-05`–`11` | Replace NoSQL checks with parameterized SQL + `bfms_app` grants + RLS |
-| `docs/07-System-Architecture-API-and-Dev-Plan.md` | Keep `Node.js + Express + TypeScript + MongoDB Atlas + Mongoose` | Update DB layer to `Prisma`/`Kysely`/`pg` |
+| `docs/07-System-Architecture-API-and-Dev-Plan.md` | Keep `Node.js + Express + TypeScript + MongoDB Atlas + Mongoose + Redis + BullMQ` | Update DB layer to `Prisma`/`Kysely`/`pg` (preserving `Redis + BullMQ` per `ADR-04`) |
 | `docs/08` & `docs/20` | Mark `CNF-01` / `ADR-01` approved | Mark `CNF-01` resolved to PostgreSQL |
 | `frontend/` | **Zero impact** — React SPA talks only to `/api/v1` REST contracts | **Zero impact** — React SPA talks only to `/api/v1` REST contracts |
 
@@ -152,7 +152,7 @@ PostgreSQL was evaluated as a relational alternative matching SRS §6 natively w
 - **Final Decision Status:** **`PROPOSED — NOT APPROVED`**
 - **Required Decision from Project Owner / Stakeholders:**
   1. **Formally Sign Off `ADR-01` (`UQ-03`) SRS §6 Waiver:** Confirm approval of **MongoDB Atlas (`M10+` prod)** as the formal exception to SRS §6's relational database wording.
-  2. **Sign Off Remaining Blockers (`docs/00` / `docs/20`):** Confirm `ADR-02`–`06` and `UQ-01`–`UQ-13` (`CEO_DRC` permissions, `e-Course` deferral, SLA thresholds, Attendance/Bank APIs, Bank unmasking MFA).
+  2. **Sign Off Remaining Blockers (`docs/00` / `docs/20` / `docs/21`):** Confirm `ADR-02`, `ADR-03`, `ADR-05`, `ADR-06`, `UQ-01`–`UQ-13`, `PRM-05 (SA)`, `CNF-04 (SA/DU)`, and `UX-01`/`UX-02` (`19` pending stakeholder/external decisions; `ADR-04` `BullMQ + Redis` is already **`APPROVED`** under project-owner technical direction, with Redis not yet provisioned).
 
 ---
 

@@ -11,23 +11,23 @@
 
 ## 1. Purpose & How to Use This Pack
 
-Before production backend development begins, **20 unique pending decisions** must be formally decided and recorded. None of these decisions have been approved yet.
+Before production backend development begins, **20 unique tracked decisions** are governed by this pack: **`1` internal technical decision (`ADR-04`: BullMQ + Redis) is now `APPROVED` under project-owner technical direction** *(Redis is not yet provisioned)*, leaving **`19` unique pending decisions** that must be formally decided and recorded by stakeholders, governance owners, and external providers.
 
-### Understanding the Counts (`15` Register Rows vs. `20` Unique Decisions)
-In [00-Executive-Summary-and-Approval-Checklist.md](file:///d:/PC/Blogs/pacs/docs/00-Executive-Summary-and-Approval-Checklist.md) §5, the summary table groups a few related items into **15 rows** (for example, `UQ-04 / UQ-05`, `UQ-07 / UQ-08 / UQ-09`, `UQ-11 / UQ-13`, and `PROPOSED UX`). When unbundled cleanly without double-counting paired IDs (`ADR-01/UQ-03`, `ADR-02/UQ-12`, `ADR-05/UQ-02`), there are **20 unique pending decisions**:
-- **19 Stakeholder / Governance / External Dependency Decisions** (business rules, SRS deviations, security policies, hosting, external APIs, and proposed UX items).
-- **1 Internal Technical Decision (`ADR-04`)** — background job queue implementation, which requires **Technical Lead** sign-off only rather than non-technical stakeholder approval.
+### Understanding the Counts (`15` Register Rows vs. `20` Tracked Decisions)
+In [00-Executive-Summary-and-Approval-Checklist.md](file:///d:/PC/Blogs/pacs/docs/00-Executive-Summary-and-Approval-Checklist.md) §5, the summary table groups a few related items into **15 rows** (for example, `UQ-04 / UQ-05`, `UQ-07 / UQ-08 / UQ-09`, `UQ-11 / UQ-13`, and `PROPOSED UX`). When unbundled cleanly without double-counting paired IDs (`ADR-01/UQ-03`, `ADR-02/UQ-12`, `ADR-05/UQ-02`), there are **20 unique tracked decisions**:
+- **`1` `APPROVED` Internal Technical Decision (`ADR-04`)** — background job queue architecture (**BullMQ + Redis**, paired with MongoDB `report_jobs`/`api_logs` durable history and Redis `SET NX PX` `sync_locks`), **`APPROVED`** under **Project-Owner Technical Direction** *(Redis not yet provisioned)*.
+- **`19` `PENDING` Stakeholder / Governance / External Dependency Decisions** (business rules, SRS §6 deviation waiver, security policies, hosting, external APIs, and proposed UX items).
 
 ---
 
-## 2. Consolidated Approval Tracker (`20` Unique Decisions)
+## 2. Consolidated Approval Tracker (`20` Tracked Decisions: `1` `APPROVED`, `19` `PENDING`)
 
 | Decision ID | Decision | Decision Type | Responsible Approver | Status | Date | Remarks |
 |---|---|---|---|---|---|---|
-| **ADR-01 (`UQ-03`)** | Approve MongoDB Atlas (`Node.js + Express + TypeScript + Mongoose`) & SRS §6 Relational-DB Waiver | Stakeholder / Architecture | Project Manager, Department / Nodal Officer, Technical Lead | **PROPOSED — NOT APPROVED** | — | Owner selected MongoDB Atlas; formal SRS §6 waiver required |
+| **ADR-01 (`UQ-03`)** | Approve MongoDB Atlas (`Node.js + Express + TypeScript + Mongoose + Redis + BullMQ`) & SRS §6 Relational-DB Waiver | Stakeholder / Architecture | Project Manager, Department / Nodal Officer, Technical Lead | **PROPOSED — NOT APPROVED** | — | Owner selected MongoDB Atlas; formal SRS §6 waiver required (Atlas not yet provisioned) |
 | **ADR-02 (`UQ-12`)** | MongoDB Atlas Production Tier, Scale Targets, Retention, RPO & RTO | Stakeholder / Infra | Project Manager, IT Operations | **PENDING** | — | M0 dev / M10+ staging & prod recommended |
 | **ADR-03** | Private Object Storage for File Uploads, Attachments & Exports | Stakeholder / Infra | IT Operations, Security Lead | **PENDING** | — | Private S3-compatible bucket recommended |
-| **ADR-04** | Background Job / Cron Queue Implementation | **Internal Technical** | Technical Lead | **PENDING** | — | Node worker + MongoDB job collections recommended |
+| **ADR-04** | Background Job / Cron Queue Implementation (`BullMQ + Redis`, with MongoDB `report_jobs`/`api_logs` durable history) | **Internal Technical** | Project Owner / Technical Lead | **APPROVED** | **2026-12-30** | Approved under project-owner technical direction; Redis not yet provisioned |
 | **ADR-05 (`UQ-02`)** | e-Course Module Scope & Requirements | Stakeholder / Scope | Department / Nodal Officer, Project Manager | **PENDING** | — | Defer functional module until formal FRs exist |
 | **ADR-06** | Dormant Future Razorpay Integration Boundary | Stakeholder / Scope | Project Manager, Department / Nodal Officer | **PENDING** | — | Keep dormant adapter interface only; zero active payment code |
 | **UQ-01 (`CNF-03`)** | `CEO_DRC` Jurisdiction, Approval Rights & Audit Log Visibility | Stakeholder / Governance | Department / Nodal Officer | **PENDING** | — | Also unblocks `CNF-05` file approve/close roles |
@@ -99,19 +99,19 @@ In [00-Executive-Summary-and-Approval-Checklist.md](file:///d:/PC/Blogs/pacs/doc
 
 ---
 
-### Decision 4 — `ADR-04`: Background Job & Scheduled Task Queue
+### Decision 4 — `ADR-04`: Background Job & Scheduled Task Queue (`APPROVED` — Project-Owner Technical Direction)
 - **Category:** **Internal Technical Decision** *(Not a non-technical stakeholder/business decision)*
-- **Why Required:** Attendance API synchronization, overdue task reminders, and large PDF/Excel exports must run asynchronously without blocking user requests (SRS §5.2, NFR-PERF-02, NFR-PERF-04).
-- **Exact Question:** Should Phase 1 background jobs use a Node.js worker polling MongoDB job collections or introduce a separate Redis + BullMQ cluster?
+- **Why Required:** Attendance API synchronization, overdue task reminders, notification dispatch, upload validation/processing, malware attachment scanning, and large PDF/Excel exports must run asynchronously without blocking user requests (SRS §5.2, NFR-PERF-02, NFR-PERF-04).
+- **Exact Question:** Should background jobs use a Node.js worker polling MongoDB job collections or **BullMQ + Redis**?
 - **Available Options:**
-  - **Option A:** Node.js worker backed by MongoDB job collections (`report_jobs`, `sync_locks`) — zero extra Redis infrastructure.
-  - **Option B:** BullMQ + Redis cluster.
-- **Documented Recommendation:** **Option A** for initial launch (simpler operations), upgrading to **Option B** only if job throughput requires it.
-- **Impact:** Affects internal backend worker packaging and whether Redis is added to hosting.
-- **Risks if Unresolved:** Minor delay to Phase 6/7/8 worker scaffolding; does not alter SRS business rules.
-- **Required Decision-Maker:** Technical Lead.
-- **Dependencies:** `ADR-01`.
-- **Approval Record:** Decision: `________` | Approver: `________` | Date: `____-__-__` | Remarks: `________` | Status: **`PENDING`**
+  - **Option A (Superseded):** Node.js worker polling MongoDB job collections (`report_jobs`, `sync_locks`).
+  - **Option B (Approved — Project-Owner Technical Direction):** **BullMQ + Redis** for distributed queue processing, retries with exponential backoff + jitter, dead-letter queues, and deterministic `jobId` idempotency, with distributed `sync_locks` moved to Redis (`SET NX PX` + fencing token / TTL) while MongoDB `report_jobs` & `api_logs` remain durable audit/history collections.
+- **Approved Architecture:** **Option B (`BullMQ + Redis`) — `APPROVED`** under project-owner technical direction *(noting Redis is **not yet provisioned**; concrete concurrency/retry/retention defaults in `docs/07` remain subject to final calibration)*.
+- **Impact:** Standardizes background worker packaging on BullMQ + Redis alongside Redis-backed rate limiting, while keeping MongoDB `report_jobs` and `api_logs` for durable reporting history and API telemetry.
+- **Risks if Unresolved:** Closed at architecture level (`ADR-04` `APPROVED`); operational provisioning of managed HA Redis remains pending environment setup.
+- **Required Decision-Maker:** Project Owner / Technical Lead.
+- **Dependencies:** Redis provisioning (`not yet provisioned`); `ADR-01` (for MongoDB `report_jobs`/`api_logs` durable history).
+- **Approval Record:** Decision: **Option B (`BullMQ + Redis`)** | Approver: **Project Owner / Technical Lead** | Date: **2026-12-30** | Remarks: **Approved under project-owner technical direction; Redis not yet provisioned; MongoDB `report_jobs`/`api_logs` kept as durable audit/history collections while `sync_locks` move to Redis `SET NX PX` + fencing/TTL.** | Status: **`APPROVED`**
 
 ---
 

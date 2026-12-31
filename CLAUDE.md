@@ -1,7 +1,7 @@
 # CLAUDE.md — BFMS PACS Repository Rules
 
 ## Current Project Phase
-- **ACTIVE:** Review-only UI/UX prototype (`frontend/`) on branch `feature/review-only-ui-prototype` + architecture documentation (`docs/00–11`).
+- **ACTIVE:** Review-only UI/UX prototype (`frontend/`) on branch `main` (originally prototyped on `feature/review-only-ui-prototype`) + architecture documentation (`docs/00–22`).
 - **PAUSED:** Production backend (`backend/`), MongoDB Atlas models, real authentication, and external integrations are **NOT APPROVED** to begin.
 
 ## Non-Negotiable Architecture Rules

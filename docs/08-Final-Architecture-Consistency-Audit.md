@@ -2,7 +2,7 @@
 
 **Initial Audit Date:** 2026-12-28  
 **Re-Audit Date (Post-Corrections):** 2026-12-30  
-**Audited Documents:** `00` through `20` + `backend/README.md` cross-checked against [BFMS_Pacs_System.docx](file:///d:/PC/Blogs/pacs/BFMS_Pacs_System.docx) (SRS v1.0)  
+**Audited Documents:** `00` through `21` + `backend/README.md` cross-checked against [BFMS_Pacs_System.docx](file:///d:/PC/Blogs/pacs/BFMS_Pacs_System.docx) (SRS v1.0)<br>
 **Architecture Approval Status:** **NOT APPROVED — Pending Department Sign-Off & External Dependencies**  
 **Implementation Status:** **FRONTEND REVIEW PROTOTYPE COMPLETE (`frontend/`, `docs/11`–`18`) — PRODUCTION BACKEND NOT STARTED (`backend/` contains `README.md` only)**
 
@@ -12,10 +12,12 @@
 
 All **86 functional requirements (`FR-001` to `FR-086`)** are verified present in [01-SRS-Analysis-and-Traceability-Matrix.md](file:///d:/PC/Blogs/pacs/docs/01-SRS-Analysis-and-Traceability-Matrix.md) (**0 missing FR IDs**). Across the **55 unique audit items** tracked in Sections 1–8:
 
-- **`RESOLVED`:** **42** (`REQ-01, 04, 07, 08`; `CNF-02, 06, 07`; `SEC-01`–`06, 08`–`11`; `DB-01`–`07, 09, 10`; `PRM-01`–`04, 06, 07`; `WF-01`–`03`; `API-01`–`04`; `DEV-01`–`03`)
+- **`RESOLVED`:** **42** (`REQ-01, 04, 07, 08`; `CNF-02, 06, 07`; `SEC-01`–`06, 08`–`11`; `DB-01`–`07, 09, 10`; `PRM-01`–`04, 06, 07`; `WF-01`–`03`; `API-01`–`04`; `DEV-01`–`03`) — *with `SEC-09`, `API-05`, and `DEV-03` updated in Batch 4 to reflect Redis-backed distributed rate limiting, BullMQ + Redis + distributed Redis sync locks, Argon2id + unique salt + separately managed pepper, asymmetric JWT (`RS256`/`EdDSA` + `kid` rotation), and optional/future OAuth 2.0/OIDC SSO (`TBD`)*
 - **`PARTIALLY RESOLVED`:** **6** (`REQ-02`, `CNF-03`, `CNF-04`, `CNF-05`, `PRM-05`, `API-05`)
 - **`PENDING STAKEHOLDER APPROVAL`:** **5** (`REQ-05`, `REQ-06`, `CNF-01`, `SEC-07`, `DB-11`)
 - **`BLOCKED BY EXTERNAL DEPENDENCY`:** **2** (`REQ-03`, `DB-08`)
+
+> **Governance Reconciliation (`2026-12-30` Batch 4):** Across the `20` tracked decisions in `docs/00` §5 & `docs/21`, **`ADR-04` (`BullMQ + Redis`) is `APPROVED` under project-owner technical direction** (noting Redis is **not yet provisioned**), leaving **`19` `PENDING APPROVAL` decisions** requiring stakeholder, governance, or external provider sign-off. `ADR-01` (`CNF-01` / `UQ-03`) remains **`PENDING STAKEHOLDER APPROVAL` (`PROPOSED — NOT APPROVED`)** until the formal SRS §6 deviation waiver is signed off, and MongoDB Atlas is **not yet provisioned**.
 
 ### Overall Classification Legend
 - **`RESOLVED`** — Technical specification completed and cross-checked across all affected documents.
@@ -66,7 +68,7 @@ All **86 functional requirements (`FR-001` to `FR-086`)** are verified present i
 | **SEC-06** | **Medium** | Dual-key `(loginId, IP)` brute-force lockout & DoS protection completed in `06` §8. | `06` | NFR-SEC-01 | **RESOLVED** |
 | **SEC-07** | **Medium** | Bank reveal, MFA policy & `SEC-01` technical spec completed in `06` §8; authorized roles & MFA requirement await `UQ-10`. | `06` | `UQ-10`, NFR-SEC-01 | **PENDING STAKEHOLDER APPROVAL** *(spec complete; `UQ-10` pending)* |
 | **SEC-08** | **Medium** | ZIP bomb (`100:1` ratio, `50 MB` uncompressed, `30s` timeout) & magic-byte guards completed in `06` §8. | `06` | `FR-001`, `FR-003` | **RESOLVED** |
-| **SEC-09** | **Medium** | 6-tier API rate limiting (`429 RATE_LIMITED`) completed in `06` §8. | `06`, `07` | NFR-PERF-02, NFR-SEC-01 | **RESOLVED** |
+| **SEC-09** | **Medium** | Redis-backed distributed API rate limiting (8 endpoint tiers, `RateLimit-*`/`Retry-After` headers, `429 RATE_LIMITED`, and fail-closed/emergency Redis outage fallback; numeric thresholds subject to final calibration) completed in `06` §8. | `06`, `07` | NFR-PERF-02, NFR-SEC-01 | **RESOLVED** |
 | **SEC-10** | **Medium** | Single-use 256-bit setup-link & activation policy completed in `06` §8. | `06` | `FR-075`, `FR-077` | **RESOLVED** |
 | **SEC-11** | **Medium** | Strict allowlist redaction for `api_logs` & `attendance.rawPayload` completed in `06` §8. | `04`, `06` | `FR-035`, `FR-040`, `FR-041` | **RESOLVED** |
 
@@ -122,7 +124,7 @@ All **86 functional requirements (`FR-001` to `FR-086`)** are verified present i
 | **API-02** | **High** | Added `version: Int32` to stateful mutable collections (`04`) and `ETag`/`If-Match`/`expectedVersion` returning `409 CONFLICT_STALE_VERSION` (`07`). | `04`, `07` | `FR-019`, `FR-061`, `FR-067` | **RESOLVED** |
 | **API-03** | **Medium** | Server-side pagination ceiling (`defaultLimit = 20`, `maxLimit = 100`; async export path) specified in `07` §2. | `07` | NFR-PERF-01 | **RESOLVED** |
 | **API-04** | **Medium** | Canonical Error Code Catalog (`AUTH_INVALID_CREDENTIALS`, `SCOPE_EMPTY_DENIED`, `CONFLICT_STALE_VERSION`, etc.) added in `07` §6. | `07` | NFR-SEC-02 | **RESOLVED** |
-| **API-05** | **Medium** | Resilience rules & `[PROPOSED INTERFACE CONTRACT]` stubs written in `07` §7; external provider schemas (`UQ-07`/`08`/`09`) remain pending. | `07` | `FR-035`, `FR-036`, `FR-041`, NFR-PERF-04 | **PARTIALLY RESOLVED** *(resilience done; external providers pending)* |
+| **API-05** | **Medium** | Resilience rules, Redis distributed sync lock (`SET NX PX` + fencing/TTL), BullMQ retry/backoff/DLQ, & `[PROPOSED INTERFACE CONTRACT]` stubs written in `07` §7; external provider schemas (`UQ-07`/`08`/`09`) remain pending. | `07` | `FR-035`, `FR-036`, `FR-041`, NFR-PERF-04 | **PARTIALLY RESOLVED** *(resilience done; external providers pending)* |
 
 ---
 
@@ -132,7 +134,7 @@ All **86 functional requirements (`FR-001` to `FR-086`)** are verified present i
 |---|---|---|---|---|---|
 | **DEV-01** | **Medium** | Explicit phase DAG & parallel tracks (`P8` blocked on `UQ-07`; `P9`/`P10` parallel after `P4`) documented in `07` §8.1. | `07` | SRS §10 | **RESOLVED** |
 | **DEV-02** | **Medium** | Shift-left testing gates per phase (`P4`–`P10` Zod, integration & cross-scope negative RBAC tests) documented in `07` §8.2. | `07` | SRS §11 | **RESOLVED** |
-| **DEV-03** | **Medium** | Environment promotion (`local/staging/UAT/prod`), Zod env validation & idempotent metadata-only seeding documented in `07` §8.3. | `07` | SRS §12, §16 | **RESOLVED** |
+| **DEV-03** | **Medium** | Environment promotion (`local/staging/UAT/prod`), Zod env validation (including Redis, BullMQ, `AUTH_PEPPER_*`, asymmetric JWT `kid`/KMS, and optional `OIDC_*` `TBD` placeholders) & idempotent metadata-only seeding documented in `07` §8.3. | `07` | SRS §12, §16 | **RESOLVED** |
 
 ---
 
@@ -152,7 +154,7 @@ All **86 functional requirements (`FR-001` to `FR-086`)** are verified present i
 | **APP-10** | **Authoritative Master Data (Districts, Societies, PACS, Departments, Loan Types) (`UQ-11`)** | `01`, `04` | **Blocked by external dependency** |
 | **APP-11** | **Scale, retention, RPO/RTO & Atlas production tier (`ADR-02`, `UQ-12`)** | `00`, `04`, `06` | **Ready subject to approval** |
 | **APP-12** | **Report layouts, branding & reporting period rules (`UQ-13`)** | `01`, `03`, `05` | **Blocked by external dependency** |
-| **APP-13** | **Private S3-compatible storage (`ADR-03`) & dormant Razorpay boundary (`ADR-06`)** *(Note: `ADR-04` background worker is an internal Technical Lead decision, separate from stakeholder sign-off)* | `00`, `04`, `07`, `21` | **Ready subject to approval** |
+| **APP-13** | **Private S3-compatible storage (`ADR-03`) & dormant Razorpay boundary (`ADR-06`)** *(Note: `ADR-04` BullMQ + Redis background job architecture is **`APPROVED`** under project-owner technical direction [Redis not yet provisioned], separate from stakeholder sign-off; `APP-13` covers `ADR-03` & `ADR-06` only)* | `00`, `04`, `07`, `21` | **Ready subject to approval** |
 
 ---
 
@@ -171,4 +173,4 @@ All **86 functional requirements (`FR-001` to `FR-086`)** are verified present i
 | **REST API Specification (`07`)** | **Ready subject to approval** | All missing endpoints & concurrency preconditions added; add pagination cap, error enum & adapter resilience (`API-03`–`05`). |
 | **Attendance / Bank API / e-Course** | **Blocked by external dependency** | Awaiting `UQ-02`, `UQ-07`, `UQ-08`, `UQ-09`. |
 | **Future Razorpay Boundary** | **Ready** | Properly excluded from current scope; dormant adapter boundary only. |
-| **Overall Project Readiness for Coding** | **NOT READY — Awaiting Stakeholder Sign-Off** | All technical specs (`DB-04`–`10`, `SEC-05`–`11`, `API-03`–`05`, `DEV-01`–`03`, `CNF-06`/`07`, `PRM-07`) are resolved in `docs/`, but **do not start backend coding** until `ADR-01`–`06` and `UQ-01`–`13` (`APP-01`–`13`) are formally signed off (see [20-Pre-Backend-Resolution-and-Readiness-Report.md](file:///d:/PC/Blogs/pacs/docs/20-Pre-Backend-Resolution-and-Readiness-Report.md)). |
+| **Overall Project Readiness for Coding** | **NOT READY — Awaiting Stakeholder Sign-Off** | All technical specs (`DB-04`–`10`, `SEC-05`–`11`, `API-03`–`05`, `DEV-01`–`03`, `CNF-06`/`07`, `PRM-07`, and Batch 4 Redis/BullMQ/Argon2id+pepper/JWT/OIDC-TBD specs) are resolved in `docs/`, and **`ADR-04` (`BullMQ + Redis`) is `APPROVED`** under project-owner technical direction (excluded from pending blockers; Redis not yet provisioned). However, **do not start backend coding** until the **`19` pending stakeholder/external decisions** (`ADR-01`–`03`, `ADR-05`–`06`, `UQ-01`–`13`, `UX-01`/`02` / `APP-01`–`13`) are formally signed off (see [20-Pre-Backend-Resolution-and-Readiness-Report.md](file:///d:/PC/Blogs/pacs/docs/20-Pre-Backend-Resolution-and-Readiness-Report.md)). |

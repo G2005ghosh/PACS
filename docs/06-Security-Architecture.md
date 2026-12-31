@@ -1,25 +1,47 @@
 # Task 6 — Security Architecture
 
-**Status:** Draft for Stakeholder Approval (No implementation started)  
-**Standards Alignment:** SRS §5.1, §9 · OWASP Top 10 (2021) · OWASP ASVS Level 2 guidelines
+**Status:** Draft for Stakeholder Approval (Architecture specification only; no implementation started; MongoDB Atlas & Redis not yet provisioned)<br/>
+**Standards Alignment:** SRS §5.1, §9 · OWASP Top 10 (2021) · OWASP ASVS Level 2 guidelines<br/>
+**Calibration Note:** Concrete numeric parameters (Argon2id costs, JWT/refresh TTLs, cache TTLs, Redis thresholds, rate-limit windows) represent industry-standard defaults and are **subject to final calibration** prior to production sign-off.
 
 ---
 
-## 1. Authentication & Password Security
-- **Hashing Algorithm:** **Argon2id** (memory-hard; recommended parameters: `memoryCost: 65536` KB, `timeCost: 3`, `parallelism: 1`).
-- **Password Policy (Configurable):** Minimum 10 characters (recommend 12+), mixed case + digit + symbol, deny common/compromised passwords, reject reuse of last 5 password hashes (enforced via `users.passwordHistory` — `DB-02`).
-- **Brute-Force Protection:** Per-`loginId` and per-IP rate limiting (e.g., 5 failures → exponential delay / 15-minute temporary lock). Generic error message (`"Invalid credentials"`) to prevent username enumeration.
-- **Password Reset (`FR-077`):** Random 256-bit single-use token, SHA-256 hashed in `password_reset_tokens`, short TTL (30 min), revokes all existing user sessions upon reset. Admin-initiated resets set `mustChangePassword: true`.
+## 1. Authentication, Password Security & Optional Future OIDC SSO (`TBD`)
+- **Hashing Algorithm & Unique Salt (`Argon2id`):**
+  - Algorithm: **`argon2id`** (memory-hard).
+  - Industry-standard defaults *(subject to final calibration)*: `memoryCost: 65536` KiB (`64 MiB`), `timeCost: 3` iterations, `parallelism: 1`, `hashLength: 32` bytes, `saltLength: 16` bytes CSPRNG unique per password.
+- **Separately Managed Pepper & Rotation:**
+  - **Pepper Custody:** A `>= 32-byte` secret per version (`AUTH_PEPPER_V1`, `AUTH_PEPPER_CURRENT_VERSION`) loaded exclusively from KMS/secret manager, **never** stored in MongoDB, source control, or logs.
+  - **Startup Fail-Fast Check:** Application boot **must** fail fast if `AUTH_PEPPER_V<current>` is missing or `< 32` bytes.
+  - **Consistent Application:** Applied consistently (e.g., HMAC-SHA256 keyed with the active pepper or Argon2 `secret` input) before/during hashing.
+  - **Versioning & Zero-Downtime Rotation:** Store `pepperVersion` (`Int32`, default `1`) on `users` alongside `passwordHash` and inside each `passwordHistory` entry (`[{ hash, pepperVersion, changedAt }]`, last 5 — `DB-02`). On login, verify using the pepper matching `user.pepperVersion`; if `user.pepperVersion < AUTH_PEPPER_CURRENT_VERSION`, transparently re-hash with a fresh 16-byte CSPRNG salt and `CURRENT_PEPPER_VERSION` and persist atomically (preserving `passwordHistory` integrity).
+- **Password Policy (Configurable):** Minimum 10 characters (recommend 12+), mixed case + digit + symbol, deny common/compromised passwords, reject reuse of last 5 password hashes across all `pepperVersion`s (enforced via `users.passwordHistory` — `DB-02`).
+- **Brute-Force Protection & Anti-Enumeration (`SEC-06`):** Redis-backed dual-key tracking on `(normalizedLoginId, clientIp)` and `clientIp` (5 failures → exponential delay / 15-minute temporary lock on `(loginId, IP)`, *subject to final calibration*). Unknown `loginId` attempts perform a dummy Argon2id verification and return uniform `401 AUTH_INVALID_CREDENTIALS` to prevent username enumeration.
+- **Password Reset (`FR-077`):** Random 256-bit single-use token, SHA-256 hashed in `password_reset_tokens`, short TTL (30 min — *subject to final calibration*), revokes all existing user sessions (`tokenVersion++`) upon reset. Admin-initiated resets set `mustChangePassword: true`.
+- **OAuth 2.0 / OpenID Connect (OIDC) — Optional / Future SSO Pattern (`[OPTIONAL FUTURE SSO — PROVIDER TBD]`):**
+  - **Scope & Governance:** Strictly scoped as an **optional / future SSO integration pattern with provider details marked `TBD`** (zero invented provider names, client IDs, tenants, endpoints, or secrets). Disabled by default until stakeholder and IT approval.
+  - **Protocol & PKCE:** Authorization Code Flow with **PKCE (`code_challenge_method=S256`)** using a 64-byte CSPRNG `code_verifier` stored server-side.
+  - **`state` & `nonce`:** 256-bit CSPRNG `state` (stored in `HttpOnly`, `Secure`, `SameSite=Lax` cookie/Redis with short TTL `5–10 min` — *subject to final calibration*, constant-time verified on callback) and 256-bit CSPRNG `nonce` (session-bound and matched against ID token `nonce`).
+  - **Callback & ID Token Validation (`GET /api/v1/auth/oidc/callback`):** Strict `redirect_uri` allowlist; back-channel code exchange over TLS; verify ID token signature against provider JWKS (`kid` lookup, reject `alg === 'none'` and symmetric downgrades); verify `iss`, `aud` (and `azp`), `exp`/`nbf` (`<= 60s` clock skew — *subject to final calibration*), and `nonce`.
+  - **No JIT Privilege Elevation:** **JIT auto-provisioning is disabled by default.** Only pre-provisioned, admin-linked `ACTIVE` accounts in MongoDB may authenticate. OIDC claims **never** assign or elevate any of the **7 official SRS roles** or organizational data scopes.
+  - **Failure & Fallback:** Provider outage returns `503`; invalid/reused `state` or `nonce` returns `403`; unlinked or deactivated users receive a generic `401`/`403` error + `audit_logs` entry; local Argon2id authentication remains active as fallback.
 
 ---
 
 ## 2. Session Management (`FR-085`, NFR-SEC-04)
-- **Access Token:** JWT (HS256/RS256 via environment secret/key pair), `exp: 15m`, includes `tokenVersion` validated against `users.tokenVersion` (`DB-03`) for instant revocation, held **only in React memory** (never `localStorage` or `sessionStorage`).
-- **Refresh Token:** Opaque 256-bit CSPRNG token stored in `HttpOnly`, `Secure`, `SameSite=Strict` cookie scoped to `/api/v1/auth/refresh`. Stored SHA-256 hashed in MongoDB `sessions`.
-- **Token Rotation & Reuse Detection:** Every refresh rotates the token. Replaying an old refresh token invalidates the entire `tokenFamilyId` and logs a security event in `audit_logs`.
-- **Configurable Inactivity Timeout:** `sessions.lastActivityAt` checked on every refresh/sensitive call against `system_settings["session.inactivityTimeoutMinutes"]` (default 30 min, configurable by Central Admin).
-- **Logout & Revocation:** Immediate server-side `sessions.revokedAt = now()`. Users can view and revoke their own active sessions; Central Admin can force-logout any user.
-- **CSRF Protection:** `SameSite=Strict` cookies + custom header (`X-Requested-With` / double-submit CSRF token) on state-changing auth cookie endpoints.
+- **Access Token (Asymmetric JWT + Key Rotation):**
+  - **Signing Algorithm & Custody:** Asymmetric **`RS256`** or **`EdDSA` (`Ed25519`)** with a `kid` header. Private signing keys reside in KMS/secret manager; verification uses a JWKS / public-key map keyed by `kid` with a strict `algorithms` allowlist (`alg === 'none'` and symmetric algorithms rejected).
+  - **Key Rotation:** Publish `kid_new` alongside `kid_old` for a grace overlap window of **`>= accessTokenTTL + clockSkew`** (`>= 20 min` — *subject to final calibration*) before retiring `kid_old` so active sessions are never abruptly broken.
+  - **Required Claims:** `iss` (`bfms-pacs-api`), `aud` (`bfms-pacs-web`), `sub` (`userId`), `sid` (`sessionId`), `jti` (UUIDv4), `roleCode` (**informational UI display hint only — never trusted for authorization**), `tokenVersion`, `iat`, `nbf`, `exp` (clock skew tolerance `<= 30s` — *subject to final calibration*).
+  - **Expiry & Storage:** **`15 min`** TTL (*subject to final calibration*), includes `tokenVersion` validated against `users.tokenVersion` (`DB-03`), held **only in React memory** (never `localStorage` or `sessionStorage`).
+- **Refresh Token & Cookie Scoping:** Opaque 256-bit CSPRNG token (`8 hours` TTL bounded by inactivity timeout — *subject to final calibration*) stored in an `HttpOnly`, `Secure`, `SameSite=Strict`, **`Path=/api/v1/auth`** cookie (scoped to `/api/v1/auth` so both `POST /api/v1/auth/refresh` and `POST /api/v1/auth/logout` receive the cookie even when the 15m access token is expired, while excluding all non-auth `/api/v1/*` routes). Stored SHA-256 hashed in MongoDB `sessions` with `tokenFamilyId`.
+- **Token Rotation & Reuse Detection:** Every refresh rotates the token atomically. Replaying an old/rotated refresh token immediately revokes the entire `tokenFamilyId`, increments `users.tokenVersion`, clears cookies, and logs a `HIGH` security event in `audit_logs`.
+- **Configurable Inactivity Timeout:** `sessions.lastActivityAt` checked on every refresh/sensitive call against `system_settings["session.inactivityTimeoutMinutes"]` (default **`30 min`** — *subject to final calibration*, configurable by Central Admin).
+- **Logout & Revocation:**
+  - **Single-Session Logout (`POST /api/v1/auth/logout`):** Immediate server-side `sessions.revokedAt = now()` in MongoDB, clears refresh cookie, and optionally writes `jti:deny:<jti>` to Redis with TTL equal to the remaining access token lifetime (`<= 15 min`) as a fast-path optimization.
+  - **Authoritative Revocation & Redis Outage Behaviour:** Redis `jti:deny:<jti>` is **never** the sole revocation check. Every protected request executes `checkSessionActive` and `checkTokenVersion` against **MongoDB** (verifying `sessions.revokedAt === null`, `sessions.expiresAt > now()`, `sessions.lastActivityAt` within inactivity timeout, `users.status === 'ACTIVE'`, and `users.tokenVersion === jwt.tokenVersion`). If Redis is unavailable, `jti:deny:<jti>` falls back directly to authoritative MongoDB `sessions` + `users` verification; if MongoDB is unavailable or the session is revoked/missing, the request **fails closed** (`401 AUTH_SESSION_EXPIRED` / `503`) and **never silently accepts a revoked session**.
+  - **All-Session / Administrative Revocation:** Password reset/change, account deactivation, role/scope modification, or "logout all sessions" revokes all `sessions`, increments `users.tokenVersion++`, and synchronously invalidates any Redis authorization cache. Users can view and revoke their own active sessions; Central Admin can force-logout any user.
+- **CSRF Protection (`SEC-05`):** `SameSite=Strict` cookies + double-submit CSRF (`X-CSRF-Token` constant-time match + `Origin`/`Referer` allowlist) on cookie-authenticated state-changing endpoints.
 
 ---
 
@@ -27,8 +49,12 @@
 
 Every protected Express route enforces this mandatory middleware chain:
 ```
-requestId -> helmet -> cors -> rateLimit -> authenticate -> checkSessionActive -> requirePermission(perm) -> applyDataScope(model) -> validateInput(zod) -> controller -> service (TX) -> auditLog
+requestId -> helmet -> cors -> rateLimit -> authenticate -> checkSessionActive -> checkTokenVersion -> requirePermission(perm) -> applyDataScope(model) -> validateInput(zod) -> controller -> service (TX) -> auditLog
 ```
+
+**Never Trust JWT Claims Alone:**
+- The backend **never** trusts JWT `roles`, `roleCode`, `permissions`, or `scope` claims for authorization decisions.
+- `checkTokenVersion`, `requirePermission`, and `applyDataScope` always resolve the authoritative `status`, `tokenVersion`, role permissions, per-user `allowPermissions`/`denyPermissions` overrides, and `scope` from **MongoDB** (with an optional bounded Redis cache, e.g., `60s` TTL — *subject to final calibration*, synchronously invalidated on any user, role, scope, password, or status update; on cache miss or Redis outage, authorization fails safe by querying MongoDB directly).
 
 **Preventing Horizontal & Vertical Privilege Escalation (IDOR / BOLA):**
 1. Never trust `districtId`, `societyId`, `pacsId`, `userId`, or `role` from request body/query for authorization.
@@ -78,14 +104,19 @@ requestId -> helmet -> cors -> rateLimit -> authenticate -> checkSessionActive -
 
 ---
 
-## 7. Infrastructure, Transport, Backup & Security Testing
+## 7. Infrastructure, Transport, Redis Security, Backup & Security Testing
 - **Transport:** HTTPS only (TLS 1.2/1.3), HSTS enabled, strict CORS allowlist (no wildcard `*` with credentials).
-- **Database Network Isolation:** MongoDB Atlas IP allowlist / VPC peering, least-privilege DB user, TLS connection string in secret manager.
+- **Database Network Isolation:** MongoDB Atlas IP allowlist / VPC peering, least-privilege DB user, TLS connection string in secret manager (MongoDB Atlas is planned/not yet provisioned).
+- **Redis Security Controls (Planned — Not Yet Provisioned):**
+  - **Transport & Auth:** Enforce TLS 1.2/1.3 (`rediss://`) and Redis ACLs (`AUTH` with dedicated least-privilege users scoped by command category and key prefix).
+  - **Network & Command Hardening:** Private VPC/subnet isolation only (zero public internet exposure); disable/rename dangerous administrative commands (`FLUSHALL`, `FLUSHDB`, `CONFIG`, `DEBUG`, `KEYS`).
+  - **Workload & Eviction Isolation (BullMQ vs. Security/Rate-Limiting):** Isolate **BullMQ queue workloads** (`REDIS_QUEUE_URL`) from **authentication, distributed rate-limiting, `jti` denylist, and cache keys** (`REDIS_SECURITY_URL`) via separate Redis instances or dedicated logical isolation. BullMQ **MUST** use `maxmemory-policy noeviction` so queued jobs and locks are never silently dropped; security rate-limit counters (`rl:*`) and `jti:deny:*` keys use explicit TTLs and must never be evicted by BullMQ queue growth (`75%` warn / `85%` critical memory alerts — *subject to final calibration*).
+  - **Zero Sensitive Secrets / PII in Redis:** Never store plaintext passwords, refresh tokens, JWT private keys, raw PII dumps, or plaintext/encrypted bank account numbers in Redis keys or BullMQ job payloads (store opaque IDs/hashes only).
 - **Backups & DR (SRS §5.3):** Automated daily Atlas snapshots + point-in-time recovery (M10+), versioned private object storage for attachments, quarterly documented restore drill.
 - **Pre-Production Security Testing Checklist (NFR-SEC-07):**
   - Dependency vulnerability scan (`npm audit` / Snyk / Dependabot).
   - Static analysis (ESLint security rules / Semgrep).
-  - Automated RBAC & cross-jurisdiction negative test suite (District A user tries reading District B IDs; PACS A tries editing PACS B; e-Course user tries `/api/v1/complaints`).
+  - Automated RBAC, auth, Redis rate-limit, and BullMQ negative test suite (see §9 below).
   - OWASP ZAP baseline/full scan on staging environment.
   - Penetration test sign-off prior to production go-live.
 
@@ -97,18 +128,18 @@ requestId -> helmet -> cors -> rateLimit -> authenticate -> checkSessionActive -
 ### `SEC-05` — Double-Submit CSRF Protection
 1. **Security Objective:** Prevent cross-site request forgery on cookie-authenticated endpoints.
 2. **Threat / Risk:** Malicious third-party sites triggering `POST /auth/refresh`, `POST /auth/logout`, or auth state mutations using ambient `HttpOnly` refresh cookies.
-3. **Exact Implementation Rules:** `GET /api/v1/auth/csrf` sets a 256-bit CSPRNG `csrf_token` cookie (`SameSite=Strict`, `Secure`, `Path=/`) and returns `{ csrfToken }`. All cookie-authenticated state-changing endpoints (`POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `POST /auth/password/reset`) must compare `req.headers['x-csrf-token']` against `req.cookies.csrf_token` using constant-time `crypto.timingSafeEqual` AND verify `Origin`/`Referer` against the configured frontend origin allowlist.
-4. **Validation Requirements:** Reject missing, malformed, or mismatched `X-CSRF-Token` headers or untrusted `Origin` headers.
-5. **Error Handling:** Return `403` `{ code: "CSRF_INVALID" }`.
+3. **Exact Implementation Rules:** `GET /api/v1/auth/csrf` sets a 256-bit CSPRNG `csrf_token` cookie (`SameSite=Strict`, `Secure`, `Path=/`) and returns `{ csrfToken }`. All cookie-authenticated state-changing endpoints (`POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `POST /auth/password/reset`) must compare `req.headers['x-csrf-token']` against `req.cookies.csrf_token` using constant-time `crypto.timingSafeEqual` AND verify `Origin`/`Referer` against the configured frontend origin allowlist. **OIDC Callback Clarification:** When the optional future OIDC SSO pattern (`TBD`) is enabled, `GET /api/v1/auth/oidc/callback` is a top-level IdP browser redirect and relies on OIDC `state` (`SameSite=Lax` cookie, constant-time verified) + `nonce` + PKCE (`S256`) rather than an `X-CSRF-Token` header.
+4. **Validation Requirements:** Reject missing, malformed, or mismatched `X-CSRF-Token` headers or untrusted `Origin` headers (and reject missing/mismatched `state`/`nonce`/`code_verifier` on OIDC callbacks).
+5. **Error Handling:** Return `403` `{ code: "CSRF_INVALID" }` (or `403 OIDC_STATE_INVALID` on OIDC callback mismatch).
 6. **Audit Requirements:** Log `CSRF_VALIDATION_FAILED` in `audit_logs` with `outcome: "DENIED"`, `requestId`, and `ipAddress` (never log token values).
-7. **Positive Tests:** Bootstrap via `GET /auth/csrf` → echo `X-CSRF-Token` on `POST /auth/refresh` succeeds (`200`).
-8. **Negative Tests:** Missing header, tampered token, or cross-origin `Origin: https://evil.example` rejected (`403 CSRF_INVALID`).
-9. **Acceptance Criteria:** 100% of cookie-authenticated mutating endpoints fail closed without a matching constant-time CSRF token and valid origin.
+7. **Positive Tests:** Bootstrap via `GET /auth/csrf` → echo `X-CSRF-Token` on `POST /auth/refresh` and `POST /auth/logout` succeeds (`200`).
+8. **Negative Tests:** Missing header, tampered token, or cross-origin `Origin: https://evil.example` rejected (`403 CSRF_INVALID`); OIDC callback with tampered/reused `state` rejected (`403`).
+9. **Acceptance Criteria:** 100% of cookie-authenticated mutating endpoints fail closed without a matching constant-time CSRF token and valid origin, and OIDC callbacks fail closed without valid `state` + `nonce` + PKCE `S256`.
 
 ### `SEC-06` — Dual-Key Login Brute-Force & Lockout DoS Protection
 1. **Security Objective:** Block credential stuffing and brute-force attacks without allowing an attacker to permanently lock out `CENTRAL_ADMIN` by username alone.
 2. **Threat / Risk:** Account enumeration, password guessing, or targeted lockout DoS against administrative accounts.
-3. **Exact Implementation Rules:** Track failed attempts by `(normalizedLoginId, clientIp)` AND independently by `clientIp`. After 5 consecutive failures on `(loginId, IP)`, enforce a 15-minute block **scoped to that `(loginId, IP)` pair** with progressive delay. If 20+ distributed failures hit one `loginId` across distinct IPs, emit a `HIGH` security alert to `CENTRAL_ADMIN` without bricking the account globally. Perform dummy Argon2id verification on unknown `loginId`s.
+3. **Exact Implementation Rules:** Track failed attempts in Redis using atomic counters keyed by `(normalizedLoginId, clientIp)` AND independently by `clientIp`. After `5` consecutive failures on `(loginId, IP)` *(threshold subject to final calibration)*, enforce a `15-minute` block *(duration subject to final calibration)* **scoped to that `(loginId, IP)` pair** with progressive delay. If `20+` distributed failures *(threshold subject to final calibration)* hit one `loginId` across distinct IPs, emit a `HIGH` security alert to `CENTRAL_ADMIN` without bricking the account globally. Perform dummy Argon2id verification on unknown `loginId`s.
 4. **Validation Requirements:** Normalize `loginId` (`trim().toLowerCase()`); require non-empty `loginId` and `password` via Zod.
 5. **Error Handling:** Always return uniform `401 AUTH_INVALID_CREDENTIALS` on bad password/unknown user; return `429 RATE_LIMITED` / `423 ACCOUNT_LOCKED` with `Retry-After` only on threshold breach.
 6. **Audit Requirements:** Log `LOGIN_FAILED` and `ACCOUNT_LOCKED` (`outcome: "DENIED"`) without storing plaintext passwords or hashes.
@@ -138,22 +169,28 @@ requestId -> helmet -> cors -> rateLimit -> authenticate -> checkSessionActive -
 8. **Negative Tests:** Spoofed `.exe` renamed `.xlsx`, ZIP bomb (`>100:1` ratio), XXE payload, or download while `PENDING`/`INFECTED` all fail closed (`415`/`422`/`423`).
 9. **Acceptance Criteria:** Worker memory/CPU bounded; zero unverified files downloadable.
 
-### `SEC-09` — Tiered API Rate Limiting
-1. **Security Objective:** Protect auth, upload, export, and reveal endpoints against abuse and resource exhaustion.
-2. **Threat / Risk:** Automated scraping, export flooding, or brute-force attacks saturating Express/Atlas.
-3. **Exact Implementation Rules:** Configure `trust proxy: 1` behind TLS proxy with MongoDB-backed (or shared) limiter:
-   - `POST /auth/login`: `10 req / 15 min` (`IP + loginId`)
-   - `POST /auth/forgot-password`: `5 req / 1 hr` (`IP + loginId`)
-   - `POST /auth/refresh`: `30 req / 15 min` (`sessionId / IP`)
-   - `POST /bank-accounts/:id/reveal`: `10 req / 15 min` (`userId`)
-   - `POST /uploads`, `/uploads/:id/reupload`, `POST /reports/export`: `10 req / 15 min` (`userId`)
-   - Global `/api/v1/*`: `120 req / 1 min` (`userId` or `IP`).
-4. **Validation Requirements:** Validate trusted proxy headers so `X-Forwarded-For` cannot be spoofed.
-5. **Error Handling:** `429 RATE_LIMITED` with standard `Retry-After` header.
-6. **Audit Requirements:** Emit `RATE_LIMIT_EXCEEDED` security event on auth/reveal bursts.
-7. **Positive Tests:** Normal operational burst below threshold succeeds (`200`).
-8. **Negative Tests:** 11th login or reveal attempt within 15 min returns `429` with `Retry-After`.
-9. **Acceptance Criteria:** All 6 endpoint tiers enforce exact thresholds and return `429`.
+### `SEC-09` — Redis-Backed Distributed API Rate Limiting
+1. **Security Objective:** Protect authentication, password reset, OTP/step-up MFA, sensitive reveals/mutations, uploads, exports, and general APIs against abuse and resource exhaustion across multiple Node.js instances.
+2. **Threat / Risk:** Automated scraping, credential stuffing, OTP/token brute-forcing, export flooding, or single-node in-memory limiter bypass across horizontally scaled workers.
+3. **Exact Implementation Rules:** Configure **topology-specific trusted proxy settings** (`TRUST_PROXY` set to the exact verified reverse-proxy hop count or trusted proxy CIDR/subnet allowlist, e.g. `1` behind a single TLS ALB/Nginx, `2` behind CDN+ALB, or `false` with no proxy — **never `trust proxy: true`**) and extract client IP strictly via Express `req.ip` (normalizing IPv4-mapped IPv6, never reading raw `X-Forwarded-For` headers directly). Enforce **Redis-backed distributed rate limiting** using atomic Lua sliding-window / counter scripts (Redis planned — not yet provisioned). All thresholds below are **subject to final calibration**:
+   - `POST /api/v1/auth/login`: `10 req / 15 min` per `(IP, loginId)` AND `30 req / 15 min` per `IP`
+   - `POST /api/v1/auth/forgot-password`: `5 req / 1 hr` per `(IP, loginId)` AND `15 req / 1 hr` per `IP`
+   - `POST /api/v1/auth/password/reset`: `5 req / 1 hr` per `IP` (and/or `tokenHash` prefix, since the endpoint receives a single-use reset token rather than `loginId`)
+   - OTP / Step-up MFA endpoints (when enabled per `UQ-10`): `5 req / 15 min` per `(userId | challengeId | loginId, action)` AND `15 req / 15 min` per `IP`
+   - `POST /api/v1/auth/refresh`: `30 req / 15 min` per `sessionId / IP`
+   - Sensitive endpoints (`POST /api/v1/bank-accounts/:id/reveal`, `PATCH /api/v1/users/:id/status`, `PATCH /api/v1/roles/:id`, `PATCH /api/v1/masters/pacs/:id/status`, `POST /api/v1/assets/:id/dispose`): `10 req / 15 min` per `userId`
+   - Upload / Export endpoints (`POST /api/v1/uploads`, `POST /api/v1/uploads/:id/reupload`, `POST /api/v1/reports/export`): `10 req / 15 min` per `userId`
+   - Global `/api/v1/*`: `120 req / 1 min` per `userId` (authenticated) / `60 req / 1 min` per `IP` (unauthenticated)
+   - **Standard Headers:** Emit `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`, and `Retry-After` on `429 RATE_LIMITED`.
+   - **Redis Outage Fallback (Endpoint-Specific — Prevents Distributed Login Bypass):**
+     - **High-Risk Security Endpoints — Strictly Fail-Closed (`503 SERVICE_UNAVAILABLE` + `Retry-After`):** `POST /api/v1/auth/login`, `POST /api/v1/auth/forgot-password`, `POST /api/v1/auth/password/reset`, OTP/step-up MFA endpoints, `POST /api/v1/bank-accounts/:id/reveal`, and sensitive admin mutations (`users/:id/status`, `roles/:id`, `masters/pacs/:id/status`, `assets/:id/dispose`) **MUST fail closed (`503`)** on Redis outage. *Why per-instance in-memory emergency limiting is unsafe here:* in horizontally scaled deployments, requests round-robin across `N` API instances, multiplying allowed attempts by `N` (`N × limit`), wiping state on restart, and bypassing distributed `(loginId, IP)` brute-force protection.
+     - **General Non-Sensitive Read APIs (`GET`):** Fall back to a strict bounded per-instance in-memory limiter (e.g., `30 req / 1 min` — *subject to final calibration*) while emitting a `CRITICAL` `REDIS_LIMITER_FALLBACK` operational alert; authoritative JWT + MongoDB `checkSessionActive` + RBAC + data-scope checks remain enforced.
+4. **Validation Requirements:** Validate `TRUST_PROXY` topology config at boot so `X-Forwarded-For` cannot be spoofed; normalize `req.ip` and sanitize rate-limit key components.
+5. **Error Handling:** `429 RATE_LIMITED` with standard `RateLimit-*` and `Retry-After` headers, or `503 SERVICE_UNAVAILABLE` when high-risk security endpoints fail closed during a Redis outage.
+6. **Audit Requirements:** Emit `RATE_LIMIT_EXCEEDED` security event on auth/reset/OTP/reveal bursts and `REDIS_LIMITER_FALLBACK` on outage.
+7. **Positive Tests:** Normal operational burst below threshold across two API instances succeeds (`200`) with accurate `RateLimit-Remaining` headers.
+8. **Negative Tests:** Exceeding any tier across distributed API instances returns `429` with `Retry-After`; simulated Redis outage never leaves auth/reset/OTP/reveal unthrottled.
+9. **Acceptance Criteria:** All endpoint tiers enforce atomic shared counters in Redis, emit standard rate-limit headers, and fail safely during Redis outages.
 
 ### `SEC-10` — User Creation, Password Setup & Account Activation
 1. **Security Objective:** Eliminate shared/hardcoded initial passwords when admins provision new accounts.
@@ -176,3 +213,19 @@ requestId -> helmet -> cors -> rateLimit -> authenticate -> checkSessionActive -
 7. **Positive Tests:** Successful Attendance/Bank sync logs sanitized counts and `requestId`.
 8. **Negative Tests:** Simulated upstream 500 echoing `Bearer sk_live_secret` + HTML stack trace stores `[REDACTED]` and truncated message in `api_logs`.
 9. **Acceptance Criteria:** Automated redaction tests verify zero secrets, cookies, or stack traces persist in `api_logs` or `attendance.rawPayload`.
+
+---
+
+## 9. Security & Integration Test Specifications (Pre-Coding Verification Matrix)
+
+The following positive and negative integration test specifications govern future backend verification (`DEV-02` in Doc 07) once stakeholder approvals are complete and infrastructure is provisioned:
+
+| Domain | Positive Test Cases | Negative / Security Test Cases |
+|---|---|---|
+| **1. Argon2id + Salt + Pepper** | • Valid password hashes with `argon2id` (`65536` KiB, `t=3`, `p=1`, `16B` unique salt) and `AUTH_PEPPER_CURRENT_VERSION` (`pepperVersion` saved on `users` & `passwordHistory`).<br>• Legacy `pepperVersion: 1` user logs in while `CURRENT_PEPPER_VERSION=2`: dual-verify succeeds and transparently re-hashes to `pepperVersion: 2`. | • Startup fails fast when active `AUTH_PEPPER_V<n>` is missing or `< 32` bytes.<br>• Password reuse among last 5 `passwordHistory` entries rejected across different `pepperVersion`s (`422`).<br>• Unknown `loginId` runs dummy Argon2id verify and returns uniform `401 AUTH_INVALID_CREDENTIALS` without enumeration leak. |
+| **2. OAuth 2.0 / OIDC (`TBD` Optional SSO)** | • When explicitly enabled & configured, `GET /auth/oidc/login` + `GET /auth/oidc/callback` completes PKCE (`S256`) + `state` (`SameSite=Lax`) + `nonce` + JWKS verification for an admin-linked `ACTIVE` user and issues session cookies/JWT. | • Disabled by default returns `404`/`501` until stakeholder/IT approval.<br>• PKCE `code_verifier` mismatch, missing/reused `state`, or `nonce` mismatch returns `403`.<br>• ID token with `alg: "none"`, invalid `iss`/`aud`/`azp`, or expired `exp` rejected.<br>• Unlinked or `DEACTIVATED` user cannot JIT-provision or elevate SRS roles/scopes (`401`/`403` + `audit_logs` event). |
+| **3. JWT Lifecycle & Key Rotation** | • `RS256` / `EdDSA` token signed with `kid_new` verifies via JWKS/public-key map with valid `iss`, `aud`, `sub`, `sid`, `jti`, `tokenVersion`.<br>• During `kid` rotation overlap (`>= 20 min`), tokens signed by both `kid_old` and `kid_new` succeed. | • Tokens with `alg: "none"`, HS256 downgrade, wrong `iss`/`aud`, unknown `kid`, or expired `exp` rejected (`401`).<br>• `users.tokenVersion++` or Redis `jti:deny:<jti>` immediately rejects an otherwise unexpired access token (`401`). |
+| **4. Refresh Rotation, Logout & CSRF (`SEC-05`)** | • `POST /auth/refresh` (with `Path=/api/v1/auth` cookie + `X-CSRF-Token`) rotates refresh token and issues new access JWT.<br>• Single-session `POST /auth/logout` revokes `sessions` row + writes `jti:deny:<jti>`; logout-all revokes all sessions and bumps `tokenVersion`. | • Replaying an already-rotated refresh token revokes the entire `tokenFamilyId`, increments `users.tokenVersion`, clears cookies, and writes `HIGH` `audit_logs` entry.<br>• Missing/tampered `X-CSRF-Token` or untrusted `Origin` returns `403 CSRF_INVALID`.<br>• Non-auth `/api/v1/*` routes never receive the `/api/v1/auth` refresh cookie. |
+| **5. Redis Rate Limiting & Outage (`SEC-06`, `SEC-09`)** | • Requests below tier limits across 2+ API instances share atomic Redis counters and return accurate `RateLimit-*` headers.<br>• Successful login resets `(loginId, IP)` failure counter. | • Requests exceeding any of the 8 tiers (incl. `POST /auth/password/reset` and OTP/step-up MFA) return `429 RATE_LIMITED` + `Retry-After`.<br>• Spoofed `X-Forwarded-For` from untrusted client is ignored under `TRUST_PROXY` config.<br>• Simulated Redis outage fails closed (`503`) on login/reset/OTP/reveal without allowing multi-instance brute-force bypass, while general read APIs use bounded fallback. |
+| **6. BullMQ + Redis Queue Reliability** | • Transient `5xx`/network error retries with exponential backoff + jitter (`attempts: 5`) and succeeds on recovery.<br>• Deterministic `jobId` (`export:<reportJobId>`) deduplicates duplicate triggers; Redis `SET NX PX` lock prevents overlapping `attendance-sync` runs.<br>• `SIGTERM` drains active worker jobs cleanly (`30s` timeout). | • Permanent `4xx` / validation error wrapped in `UnrecoverableError` skips retries.<br>• Exhausted job moves to DLQ, logs `HIGH` `audit_logs` alert, and replays idempotently.<br>• Automated payload inspection verifies zero plaintext passwords, tokens, raw PII, or bank account numbers in Redis job payloads. |
+| **7. Backend-Enforced RBAC & Data Scopes** | • Authoritative MongoDB lookup (or synced-invalidated Redis `60s` cache) allows authorized in-scope actions (`authenticate -> checkTokenVersion -> checkSessionActive -> requirePermission -> applyDataScope`). | • Forged/stale JWT `roleCode`, `permissions`, or `scope` claims are ignored.<br>• Deactivated, locked, or demoted user is blocked immediately on next request.<br>• Cross-scope IDOR (District A → District B, PACS A → PACS B, Society A → Society B), `ECOURSE_USER` → operational APIs, and empty `CUSTOM`/`COURSE_ONLY` arrays all return `403`. |

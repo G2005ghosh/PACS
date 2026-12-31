@@ -1,8 +1,8 @@
 # BFMS PACS System — Architecture & Approval Pack
 
 **Source SRS:** [BFMS_Pacs_System.docx](file:///d:/PC/Blogs/pacs/BFMS_Pacs_System.docx) (Version 1.0, *Draft for development approval*)  
-**Stack:** React.js · Node.js / Express.js (TypeScript) · MongoDB Atlas (Mongoose) · Claude Code (with project-specific Skills)  
-**Implementation Status:** **FRONTEND REVIEW PROTOTYPE COMPLETE — BACKEND PAUSED Awaiting Formal Stakeholder Approval** *(Zero backend code written; technical specs `DB-04`–`10`, `SEC-05`–`11`, `API-03`–`05`, `DEV-01`–`03` completed in `docs/`)*
+**Stack:** React.js · Node.js / Express.js (TypeScript) · MongoDB Atlas (Mongoose) · Redis · BullMQ · Claude Code (with project-specific Skills)<br>
+**Implementation Status:** **FRONTEND REVIEW PROTOTYPE COMPLETE — BACKEND PAUSED Awaiting Formal Stakeholder Approval** *(Zero backend code written; neither Redis nor MongoDB Atlas provisioned; technical specs `DB-04`–`10`, `SEC-05`–`11`, `API-03`–`05`, `DEV-01`–`03`, and Batch 4 Redis/BullMQ/Argon2id+pepper/JWT/OIDC-TBD specs completed in `docs/`)*
 
 ---
 
@@ -24,18 +24,18 @@
 | 11–18 | `11`–`18` Prototype & Audit Reports | Frontend prototype, theme, auth, admin hardening, handover & live IST audit logs |
 | 19 | [19-ADR-01-Database-Technology-Decision.md](file:///d:/PC/Blogs/pacs/docs/19-ADR-01-Database-Technology-Decision.md) | **ADR-01** — MongoDB Atlas vs. SRS §6 relational DB waiver analysis (`PROPOSED — NOT APPROVED`) |
 | 20 | [20-Pre-Backend-Resolution-and-Readiness-Report.md](file:///d:/PC/Blogs/pacs/docs/20-Pre-Backend-Resolution-and-Readiness-Report.md) | **Final Gate** — Pre-backend resolution summary, consistency audit & readiness decision |
-| 21 | [21-Stakeholder-Decision-and-Approval-Pack.md](file:///d:/PC/Blogs/pacs/docs/21-Stakeholder-Decision-and-Approval-Pack.md) | **Approval Pack** — Plain-language decision pack, tracker & sign-off template for all 20 pending decisions |
+| 21 | [21-Stakeholder-Decision-and-Approval-Pack.md](file:///d:/PC/Blogs/pacs/docs/21-Stakeholder-Decision-and-Approval-Pack.md) | **Approval Pack** — Plain-language decision pack, tracker & sign-off template for all 20 tracked decisions (`1` `APPROVED`, `19` `PENDING`) |
 
 ---
 
 ## 2. Key Architecture Decisions Requiring Approval (`ADR-01`–`06`)
 
-> **Classification Note:** `ADR-01`, `ADR-02`, `ADR-03`, `ADR-05`, and `ADR-06` require **Stakeholder / PM / Department / Security** approval. **`ADR-04`** is an **Internal Technical Decision** (Technical Lead) and does not require non-technical department sign-off.
+> **Classification Note:** `ADR-01`, `ADR-02`, `ADR-03`, `ADR-05`, and `ADR-06` require **Stakeholder / PM / Department / Security** approval. **`ADR-04`** is an **Internal Technical Decision** and is **`APPROVED`** under **Project-Owner Technical Direction** *(Redis is not yet provisioned)*.
 
-1. **ADR-01 (Critical — SRS §6 Deviation / MongoDB Atlas — `PROPOSED — NOT APPROVED`):** SRS §6 specifies a normalized relational database (21 tables), while the target stack is **MongoDB Atlas (Node.js + Express + TypeScript + Mongoose)** per owner direction. Formal SRS §6 waiver required; relational guarantees are enforced via `ObjectId` refs, service-layer FK/child-ref checks (`DB-04`), `$jsonSchema` (`DB-06`), partial unique indexes (`DB-01`), append-only history collections, and replica-set ACID transactions (`DB-05`). See [19-ADR-01-Database-Technology-Decision.md](file:///d:/PC/Blogs/pacs/docs/19-ADR-01-Database-Technology-Decision.md).
+1. **ADR-01 (Critical — SRS §6 Deviation / MongoDB Atlas — `PROPOSED — NOT APPROVED`):** SRS §6 specifies a normalized relational database (21 tables), while the target stack under project-owner direction is **Node.js + Express.js + TypeScript + MongoDB Atlas (Mongoose) + Redis + BullMQ** (paired with Argon2id + unique salt + separately managed pepper, asymmetric JWT + key rotation, Redis-backed distributed rate limiting, and optional/future OAuth 2.0/OIDC SSO with provider details `TBD`; neither MongoDB Atlas nor Redis is provisioned). Formal SRS §6 waiver required; relational guarantees are enforced via `ObjectId` refs, service-layer FK/child-ref checks (`DB-04`), `$jsonSchema` (`DB-06`), partial unique indexes (`DB-01`), append-only history collections, and replica-set ACID transactions (`DB-05`). See [19-ADR-01-Database-Technology-Decision.md](file:///d:/PC/Blogs/pacs/docs/19-ADR-01-Database-Technology-Decision.md).
 2. **ADR-02 (MongoDB Atlas Tier):** Use M0 for local dev and **M10+** for staging/production (ACID multi-document transactions, continuous backups, VPC peering).
 3. **ADR-03 (File Storage):** Use **private S3-compatible object storage** for uploads/attachments/report exports rather than MongoDB GridFS.
-4. **ADR-04 (Background Jobs):** Start with a **Node worker backed by MongoDB job collections** for attendance sync, overdue reminders, and async Excel/PDF exports.
+4. **ADR-04 (Background Jobs — `APPROVED` via Project-Owner Technical Direction):** Use **BullMQ + Redis** for asynchronous attendance sync, overdue reminders, notification dispatch, upload processing, attachment scanning, and Excel/PDF exports, paired with MongoDB `report_jobs` & `api_logs` as durable audit/history collections and Redis `SET NX PX` + fencing/TTL for distributed `sync_locks` *(Redis not yet provisioned)*.
 5. **ADR-05 (e-Course Module Scope):** Defer e-Course functional schema/screens until department provides formal e-Course requirements (`UQ-02`).
 6. **ADR-06 (Future Razorpay Boundary):** **No payment code, keys, SDK, or UI in current scope**—architecture keeps an isolated, dormant adapter interface boundary only.
 
@@ -66,16 +66,16 @@ Full list (`UQ-01`–`UQ-13`) is in [01-SRS-Analysis-and-Traceability-Matrix.md]
 
 ---
 
-## 5. Stakeholder Approval Register (`20` Unique Decisions Across `15` Rows — `PENDING APPROVAL`)
+## 5. Stakeholder Approval Register (`20` Tracked Decisions Across `15` Rows — `1` `APPROVED`, `19` `PENDING APPROVAL`)
 
-> **Decision Breakdown:** **19 Stakeholder / External Decisions** + **1 Internal Technical Decision** (`ADR-04`). Zero items are approved; all 7 official SRS roles remain unchanged.
+> **Decision Breakdown:** **`1` `APPROVED` Internal Technical Decision** (`ADR-04` — Project-Owner Technical Direction for **BullMQ + Redis**; Redis not yet provisioned) + **`19` `PENDING APPROVAL` Decisions** (`14` pending rows) requiring Stakeholder / Governance / External sign-off. All 7 official SRS roles remain unchanged.
 
 | Decision / ID | Topic | Scope / Decision Type | Proposed / Recommended Option | Approval Owner | Status |
 |---|---|---|---|---|---|
 | **ADR-01 (`UQ-03`)** | MongoDB Atlas vs. SRS §6 Relational DB | Stakeholder (SRS §6 Waiver) | Option A: MongoDB Atlas (`M10+` rec., TypeScript/Mongoose) + formal SRS §6 deviation waiver | PM / Dept / Tech Lead | **PROPOSED — NOT APPROVED** |
 | **ADR-02 (`UQ-12`)** | Atlas Production Tier, Scale & RPO/RTO | Stakeholder | M0 dev, M10+ staging/prod recommended (PITR, VPC peering) | PM / IT Ops | **PENDING APPROVAL** |
 | **ADR-03** | Private Object Storage | Stakeholder | Private S3-compatible bucket (signed URLs, `CLEAN` gate) | IT / Security | **PENDING APPROVAL** |
-| **ADR-04** | Background Worker Queue | **Internal Technical** | Node worker + MongoDB job collections | Tech Lead | **PENDING APPROVAL** |
+| **ADR-04** | Background Worker Queue | **Internal Technical** | **BullMQ + Redis** (with MongoDB `report_jobs` / `api_logs` durable history; Redis `SET NX PX` `sync_locks`; Redis not yet provisioned) | Project Owner / Tech Lead | **APPROVED** |
 | **ADR-05 (`UQ-02`)** | e-Course Module Scope | Stakeholder | Defer functional module until formal FRs provided | Dept / PM | **PENDING APPROVAL** |
 | **ADR-06** | Future Razorpay Boundary | Stakeholder | Dormant `IPaymentGatewayAdapter` interface only (zero SDK/keys/routes) | PM / Dept | **PENDING APPROVAL** |
 | **UQ-01 (`CNF-03`)** | `CEO_DRC` Jurisdiction, Approvals & Audit Visibility | Stakeholder | Assigned district/society oversight; Audit Logs withheld from `CEO_DRC` unless explicitly granted | Dept / Nodal Officer | **PENDING APPROVAL** |

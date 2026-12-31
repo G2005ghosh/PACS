@@ -1,7 +1,7 @@
 # Task 1 — SRS Analysis & Requirement Traceability Matrix
 
 **Source Document:** `BFMS_Pacs_System.docx` — *Centralized Cooperative Society & PACS Management and Monitoring System (SRS v1.0, Draft for development approval)*  
-**Target Stack:** React.js (Web SPA) · Node.js / Express.js · MongoDB Atlas  
+**Target Stack:** React.js (Web SPA) · Node.js / Express.js (TypeScript) · MongoDB Atlas · Redis · BullMQ<br/>
 **Status:** Draft for Stakeholder Approval (No implementation started)
 
 ---
@@ -116,7 +116,7 @@ Every single functional requirement from SRS §3.1–§3.10 and §4 is listed be
 |---|---|---|---|---|---|---|
 | FR-022 | Generate notifications for new complaints | System | `notifications` | Event-driven | `UI-NOT-01` | P6 |
 | FR-023 | Generate notifications on complaint assignment or update | System | `notifications` | Event-driven | `UI-NOT-01` | P6 |
-| FR-024 | Send reminders for pending tasks and overdue submissions | System (Scheduler) | `notifications`, `notification_rules` | Worker job | `UI-NOT-01` | P6 |
+| FR-024 | Send reminders for pending tasks and overdue submissions | System (Scheduler) | `notifications`, `notification_rules` | BullMQ + Redis worker job | `UI-NOT-01` | P6 |
 | FR-025 | Notify users for relevant approvals and rejections | System | `notifications` | Event-driven | `UI-NOT-01` | P6 |
 | FR-026 | Configure notification rules (channels, triggers, cadence) | CA | `notification_rules` | `/api/v1/notification-rules` | `UI-NOT-02` | P6 |
 
@@ -128,15 +128,15 @@ Every single functional requirement from SRS §3.1–§3.10 and §4 is listed be
 | FR-029 | Generate district-wise reports | CA, CEO/DRC, DU (own district) | Scoped collections | `GET /api/v1/reports/district` | `UI-RPT-01` | P7 |
 | FR-030 | Generate PACS-wise and society-wise reports | CA, SA, CEO/DRC, DU, PU (own) | Scoped collections | `GET /api/v1/reports/organization` | `UI-RPT-01` | P7 |
 | FR-031 | Support date-wise filtering on reports | All report users | Scoped collections | Query params | `UI-RPT-01` | P7 |
-| FR-032 | Support Excel and PDF downloads | Authorized users | `report_jobs` | `POST /api/v1/reports/export` | `UI-RPT-02` | P7 |
+| FR-032 | Support Excel and PDF downloads | Authorized users | `report_jobs` (durable history) + BullMQ/Redis | `POST /api/v1/reports/export` | `UI-RPT-02` | P7 |
 | FR-033 | Show pending, completed, and overdue activities | All report users | `complaints`, `files`, `attendance`, etc. | `GET /api/v1/reports/*` | `UI-RPT-01` | P7 |
-| FR-034 | View historical reports | Authorized users | `report_jobs`, snapshots/queries | `GET /api/v1/reports/history` | `UI-RPT-03` | P7 |
+| FR-034 | View historical reports | Authorized users | `report_jobs` (durable history), snapshots/queries | `GET /api/v1/reports/history` | `UI-RPT-03` | P7 |
 
 ### 4.6 Module 3.6 — Daily Attendance Reporting (API Integration)
 | FR ID | Requirement Description | Primary Roles | Primary DB Collection(s) | API Prefix | UI Screen ID | Phase |
 |---|---|---|---|---|---|---|
 | FR-035 | Integrate with existing attendance system via approved API | System | `api_logs`, `attendance` | Adapter | `UI-ATT-03` | P8 |
-| FR-036 | Fetch daily attendance automatically (scheduled) | System (Worker) | `attendance`, `api_logs` | Worker / Trigger | `UI-ATT-03` | P8 |
+| FR-036 | Fetch daily attendance automatically (scheduled) | System (Worker) | `attendance`, `api_logs` (durable history) | BullMQ + Redis worker / Trigger | `UI-ATT-03` | P8 |
 | FR-037 | Display attendance district-wise and organization-wise | CA, SA, CEO/DRC, DU, PU (scoped) | `attendance` | `GET /api/v1/attendance` | `UI-ATT-01` | P8 |
 | FR-038 | View daily, monthly, and date-range reports | Scoped users | `attendance` | `GET /api/v1/attendance/reports` | `UI-ATT-02` | P8 |
 | FR-039 | Identify missing, incomplete, or delayed attendance data | System | `attendance`, `pacs` | `GET /api/v1/attendance/missing` | `UI-ATT-02` | P8 |
@@ -199,7 +199,7 @@ Every single functional requirement from SRS §3.1–§3.10 and §4 is listed be
 | FR-076 | Role and permission management | Settings / RBAC | `roles`, `permissions` | `/api/v1/roles`, `/api/v1/permissions` | P4 |
 | FR-077 | Password change and reset | Auth | `users`, `password_reset_tokens` | `/api/v1/auth/password/*` | P4 |
 | FR-078 | Search and advanced filters | Global cross-module | Indexed collections | Query parameters | P4–P10 |
-| FR-079 | Data export to Excel and PDF | Reports / Lists | `report_jobs` | `/api/v1/reports/export` | P7 |
+| FR-079 | Data export to Excel and PDF | Reports / Lists | `report_jobs` (durable history) + BullMQ/Redis | `/api/v1/reports/export` | P7 |
 | FR-080 | Audit log for important activities | Security / Audit | `audit_logs` | `/api/v1/audit-logs` | P4+ |
 | FR-081 | Document and attachment management | Cross-module | `attachments` | `/api/v1/attachments` | P5 |
 | FR-082 | Master data management (District, Society, PACS, Department, Loan) | Settings | `districts`, `societies`, `pacs`, `departments`, `loan_types` | `/api/v1/masters/*` | P3–P4 |
@@ -214,7 +214,7 @@ Every single functional requirement from SRS §3.1–§3.10 and §4 is listed be
 
 | NFR ID | Category | Requirement | Architectural Response |
 |---|---|---|---|
-| NFR-SEC-01 | Security | Secure authentication & password storage | Argon2id hashing, lockout, short-lived JWT + HttpOnly refresh cookie |
+| NFR-SEC-01 | Security | Secure authentication & password storage | Argon2id (unique CSPRNG salt + separately managed pepper with versioning), Redis-backed distributed rate limiting/lockout, asymmetric JWT (`RS256`/`EdDSA`) + HttpOnly refresh cookie + optional future OIDC SSO pattern (`TBD`) |
 | NFR-SEC-02 | Security | Role-based & jurisdiction authorization | Dual-layer middleware (Permission + Scope injection) |
 | NFR-SEC-03 | Security | HTTPS encrypted communication | TLS 1.2/1.3 termination, HSTS headers |
 | NFR-SEC-04 | Security | Session timeout after configurable inactivity | Server-side `sessions.lastActivityAt` + configurable TTL in `system_settings` |
@@ -222,9 +222,9 @@ Every single functional requirement from SRS §3.1–§3.10 and §4 is listed be
 | NFR-SEC-06 | Security | Confidential bank info protection | AES-256-GCM encryption at rest, masked API responses, audited reveal |
 | NFR-SEC-07 | Security | Regular security testing | SAST, dependency audit, OWASP ZAP/pen-test before go-live |
 | NFR-PERF-01 | Performance | Efficient page load, search, and filtering | Compound indexes matching scope + filters, cursor/offset pagination |
-| NFR-PERF-02 | Performance | Background processing for large reports | Async `report_jobs` queue with polling/notification |
+| NFR-PERF-02 | Performance | Background processing for large reports | BullMQ + Redis async worker queue paired with durable MongoDB `report_jobs` history & polling/notification |
 | NFR-PERF-03 | Performance | Upload progress and clear errors | Chunked/streaming upload feedback + row-level validation report |
-| NFR-PERF-04 | Performance | Non-blocking API synchronization | Scheduled worker process separate from Express request loop |
+| NFR-PERF-04 | Performance | Non-blocking API synchronization | BullMQ + Redis scheduled worker process separate from Express request loop (durable history in `api_logs`) |
 | NFR-AVAIL-01 | Availability | Regular DB & attachment backups + DR | MongoDB Atlas continuous backups + object storage versioning + DR drills |
 | NFR-COMPAT-01 | Compatibility | Chrome, Edge, Firefox (current versions) | Standard React SPA, responsive CSS breakpoints (Desktop/Tablet/Mobile) |
 | NFR-SCALE-01 | Scalability | Add districts, societies, PACS, users, modules | Modular monolith, data-driven master tables, zero hardcoded hierarchy |

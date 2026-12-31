@@ -11,11 +11,15 @@
 ```mermaid
 flowchart TD
     A["Login Page (/login)"] --> B["Submit loginId + password"]
+    A -. "[OPTIONAL FUTURE SSO — PROVIDER TBD]" .-> OIDC["GET /api/v1/auth/oidc/login<br/>(PKCE S256 + state + nonce)"]
+    OIDC -. "Callback + ID Token Validated" .-> LINK{"Pre-Provisioned Admin-Linked<br/>ACTIVE Account Found?"}
+    LINK -- No --> D["Log Failed Attempt<br/>Increment Lockout Counter<br/>Show Generic Error"]
+    LINK -- Yes --> G["Create Session + Issue<br/>Access JWT (memory) +<br/>HttpOnly Refresh Cookie"]
     B --> C{"Valid Credentials &<br/>Account ACTIVE?"}
-    C -- No --> D["Log Failed Attempt<br/>Increment Lockout Counter<br/>Show Generic Error"]
+    C -- No --> D
     C -- Yes --> E{"mustChangePassword?"}
     E -- Yes --> F["Force Change Password Screen"]
-    E -- No --> G["Create Session + Issue<br/>Access JWT (memory) +<br/>HttpOnly Refresh Cookie"]
+    E -- No --> G
     G --> H["Fetch /auth/me<br/>(role, permissions, scope)"]
     H --> I["Render Authorized Sidebar<br/>& Role-Specific Dashboard"]
 ```
@@ -107,10 +111,10 @@ flowchart TD
 ### 1.9 Async Report Export Job Lifecycle (`FR-032`, `FR-034`, `FR-079`, `WF-01`)
 ```mermaid
 flowchart LR
-    EX1["Request Export<br/>(Excel / PDF + Filters)"] --> EX2["202 Accepted<br/>report_jobs: QUEUED"]
-    EX2 --> EX3["Worker: PROCESSING<br/>(Allow-listed Redaction +<br/>Formula Safe)"]
+    EX1["Request Export<br/>(Excel / PDF + Filters)"] --> EX2["202 Accepted<br/>report_jobs: QUEUED (durable)<br/>Dispatch to BullMQ + Redis<br/>(jobId: export:&lt;reportJobId&gt;)"]
+    EX2 --> EX3["BullMQ Worker: PROCESSING<br/>(Allow-listed Redaction +<br/>Formula Safe)"]
     EX3 -- OK --> EX4["Store Private File<br/>report_jobs: COMPLETED"]
-    EX3 -- Error --> EX5["report_jobs: FAILED<br/>(Log Reason + Notify)"]
+    EX3 -- Error --> EX5["BullMQ Retry / DLQ &rarr;<br/>report_jobs: FAILED<br/>(Log Reason + Notify)"]
     EX4 --> EX6["Authorized Download &<br/>History (`UI-RPT-03`)"]
 ```
 
@@ -132,7 +136,7 @@ Every screen inherits the responsive shell (Desktop/Tablet/Mobile), server-enfor
 
 | Screen ID | Route | Module | Key UI Elements, Fields & Actions | Required Permission |
 |---|---|---|---|---|
-| `UI-AUTH-01` | `/login` | Auth | `loginId`, `password` (toggle visibility), Submit button, Forgot Password link, generic error banner, browser compatibility note | Public |
+| `UI-AUTH-01` | `/login` | Auth | `loginId`, `password` (toggle visibility), Submit button, Forgot Password link, optional `[OPTIONAL FUTURE SSO — PROVIDER TBD]` OIDC button placeholder (disabled until approved), generic error banner, browser compatibility note | Public |
 | `UI-AUTH-02` | `/forgot-password` | Auth | `loginId`/email input, generic success message (no user enumeration) | Public |
 | `UI-AUTH-03` | `/reset-password` | Auth | Token-validated new password + confirm password + live policy checklist | Public (token) |
 | `UI-AUTH-04` | `/profile/security` | Auth | Change password form, Active Sessions list (device, IP, last active, Revoke button) | Authenticated |

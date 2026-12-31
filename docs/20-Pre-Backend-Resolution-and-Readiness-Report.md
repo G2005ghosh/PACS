@@ -1,10 +1,10 @@
 # BFMS PACS — Pre-Backend Resolution, Cross-Document Consistency & Readiness Report
 
 **Date:** 2026-12-30  
-**Git Branch:** `main` *(commit `11b90bd` + documentation resolution pack `docs/00`, `01`, `02`, `04`, `06`, `07`, `08`, `09`, `19`, `20`, `backend/README.md`)*  
+**Git Branch:** `main` *(commit `e594a01` + Batch 4 architecture reconciliation across `docs/00`, `01`, `02`, `04`, `05`, `06`, `07`, `08`, `09`, `19`, `20`, `21`, `backend/README.md`, `README.md`, `CLAUDE.md`)*<br>
 **Frontend Status:** Review-Only Prototype Complete (`frontend/`, `docs/11`–`18`, `50/50` tests passing)  
-**Backend Status:** **NOT STARTED** (`backend/` contains `README.md` only — zero Express routes, controllers, models, or MongoDB connections)  
-**Final Readiness Decision:** **`NOT READY`** *(Blocked pending formal stakeholder sign-off on `ADR-01`–`03`, `ADR-05`–`06`, `UQ-01`–`13`, governance/UX items, plus internal Technical Lead confirmation of `ADR-04`)*
+**Backend Status:** **NOT STARTED** (`backend/` contains `README.md` only — zero Express routes, controllers, models, Redis/BullMQ workers, or MongoDB connections; neither **Redis** nor **MongoDB Atlas** is provisioned)<br>
+**Final Readiness Decision:** **`NOT READY`** *(Blocked pending formal stakeholder sign-off on the **`19` remaining decisions**: `ADR-01`–`03`, `ADR-05`–`06`, `UQ-01`–`13`, `PRM-05 (SA)`, `CNF-04 (SA/DU)`, and `UX-01`/`UX-02`. **`ADR-04` (`BullMQ + Redis`) is `APPROVED` under project-owner technical direction** and removed from pending blockers, though Redis is not yet provisioned)*
 
 ---
 
@@ -21,22 +21,23 @@ Every unique specification/audit ID in [08-Final-Architecture-Consistency-Audit.
 | **Total Unique Audit IDs** | **55** | **100% accounted for** (`42 + 6 + 5 + 2 = 55`) |
 
 > **Important Clarifications:**
-> - `ADR-01` (`CNF-01` / `UQ-03`) is **not** counted as `RESOLVED` — it remains **`PROPOSED — NOT APPROVED`** awaiting formal SRS §6 deviation sign-off for **MongoDB Atlas** (`Node.js + Express.js + TypeScript + Mongoose`; PostgreSQL was **not** selected).
+> - `ADR-01` (`CNF-01` / `UQ-03`) is **not** counted as `RESOLVED` — it remains **`PROPOSED — NOT APPROVED`** awaiting formal SRS §6 deviation sign-off for **MongoDB Atlas** (`Node.js + Express.js + TypeScript + Mongoose + Redis + BullMQ`; PostgreSQL was **not** selected).
+> - `SEC-09`, `API-05`, and `DEV-03` were updated in Batch 4 to incorporate **Redis-backed distributed rate limiting**, **BullMQ + Redis** (with Redis `SET NX PX` + fencing/TTL distributed sync locks and MongoDB `report_jobs`/`api_logs` durable history), **Argon2id + unique salt + separately managed pepper**, **asymmetric JWT (`RS256`/`EdDSA` + `kid` rotation)**, and **optional/future OAuth 2.0 / OIDC SSO (`TBD`)** without altering the `55`-item audit totals (`42 / 6 / 5 / 2`).
 > - `SEC-07` (`UQ-10`), `REQ-06` (`UQ-13`), and `API-05` (`UQ-07`–`09`) are **not** counted as `RESOLVED` while their policy/provider dependencies remain open.
 
 ---
 
 ## 2. Documents Created & Updated
 
-- **Created:** [20-Pre-Backend-Resolution-and-Readiness-Report.md](file:///d:/PC/Blogs/pacs/docs/20-Pre-Backend-Resolution-and-Readiness-Report.md)
-- **Updated:** `docs/00`, `docs/01`, `docs/02`, `docs/04`, `docs/06`, `docs/07`, `docs/08`, `docs/09`, `docs/19`, `backend/README.md`.
+- **Updated in Batch 4 (2026-12-30):** `docs/00`, `docs/01`, `docs/02`, `docs/04`, `docs/05`, `docs/06`, `docs/07`, `docs/08`, `docs/09`, `docs/19`, `docs/20`, `docs/21`, `backend/README.md`, `README.md`, `CLAUDE.md`.
+- **Preserved Unchanged:** `docs/03` (dashboard layouts only) and dated historical reports `docs/10`–`docs/18`.
 
 ---
 
-## 3. Approval Register Summary (`20` Unique Decisions Across `15` Rows in `docs/00` §5)
+## 3. Approval Register Summary (`20` Tracked Decisions Across `15` Rows in `docs/00` §5)
 
-- **Internal Technical Decisions (`1`):** `ADR-04` (Node worker + MongoDB job collections — Tech Lead confirmation).
-- **Stakeholder / External Decisions (`19`):** `ADR-01` (`UQ-03`), `ADR-02` (`UQ-12`), `ADR-03`, `ADR-05` (`UQ-02`), `ADR-06`, `UQ-01`, `PRM-05 (SA)`, `CNF-04 (SA/DU)`, `UQ-04`, `UQ-05`, `UQ-06`, `UQ-07`, `UQ-08`, `UQ-09`, `UQ-10`, `UQ-11`, `UQ-13`, `/login` Role Selector, and provisional `OPERATOR_PREVIEW` mapping.
+- **`APPROVED` Internal Technical Decision (`1`):** `ADR-04` (**BullMQ + Redis**, paired with MongoDB `report_jobs`/`api_logs` durable history and Redis `SET NX PX` `sync_locks`) — **`APPROVED`** under **project-owner technical direction** *(Redis not yet provisioned)*.
+- **`PENDING APPROVAL` Stakeholder / Governance / External Decisions (`19`):** `ADR-01` (`UQ-03`, `PROPOSED — NOT APPROVED`), `ADR-02` (`UQ-12`), `ADR-03`, `ADR-05` (`UQ-02`), `ADR-06`, `UQ-01`, `PRM-05 (SA)`, `CNF-04 (SA/DU)`, `UQ-04`, `UQ-05`, `UQ-06`, `UQ-07`, `UQ-08`, `UQ-09`, `UQ-10`, `UQ-11`, `UQ-13`, `UX-01` (`/login` Role Selector), and `UX-02` (provisional `OPERATOR_PREVIEW` mapping).
 - **Official Roles:** All **7 official SRS roles** remain unchanged.
 
 ---
@@ -52,10 +53,12 @@ Every unique specification/audit ID in [08-Final-Architecture-Consistency-Audit.
 
 | Check | Result |
 |---|---|
-| Backend Stack (`Node.js + Express + TypeScript + MongoDB Atlas + Mongoose`) | **PASS** — Consistent across `00`, `04`, `07`, `19`, `backend/README.md` |
-| PostgreSQL Not Selected & `ADR-01` = `PROPOSED — NOT APPROVED` | **PASS** — Verified in `19`, `00`, `04`, `08` |
+| Backend Stack (`Node.js + Express + TypeScript + MongoDB Atlas + Mongoose + Redis + BullMQ`) | **PASS** — Consistent across `00`, `01`, `04`, `07`, `19`, `backend/README.md`, `README.md` |
+| Auth & Security Stack (Argon2id + unique salt + separate pepper, asymmetric JWT + `kid` rotation, Redis-backed distributed rate limiting, optional/future OIDC SSO `TBD`) | **PASS** — Consistent across `00`, `01`, `02`, `04`, `05`, `06`, `07`, `08`, `backend/README.md`; zero OAuth providers/credentials invented |
+| `ADR-04` (`APPROVED` via Project-Owner Technical Direction) vs. `ADR-01` (`PROPOSED — NOT APPROVED`) & PostgreSQL Not Selected | **PASS** — Verified in `00`, `04`, `08`, `19`, `20`, `21` |
+| Infrastructure Provisioning & Boundaries (Neither Redis nor MongoDB Atlas provisioned; zero backend code) | **PASS** — Explicitly stated across `00`, `04`, `07`, `08`, `19`, `20`, `21`, `backend/README.md` |
 | Collection Names & Error Codes (`API-04`) | **PASS** — Consistent across `04`, `06`, `07` |
-| Roles (`7` official) & Provisional `OPERATOR_PREVIEW` | **PASS** — Consistent across `00`, `02`, `07` |
+| Roles (`7` official) & Provisional `OPERATOR_PREVIEW` | **PASS** — Consistent across `00`, `02`, `07`, `21` |
 | External APIs Labeled `[PROPOSED INTERFACE CONTRACT]` & Razorpay Dormant | **PASS** — Verified in `07` & `00` |
 | Attendance `API N/A` Never-`0` Rule | **PASS** — Preserved in `07` §7.2 & `AttendancePage.tsx` |
 
@@ -75,4 +78,4 @@ Verified directly in `d:\PC\Blogs\pacs\frontend` and repo root (`main`):
 
 ### **`NOT READY`** *(for Backend Implementation — Formal Stakeholder Sign-Off Required)*
 
-Backend coding remains blocked until formal stakeholder sign-off is obtained on `ADR-01` (SRS §6 MongoDB Atlas waiver), `ADR-02`, `ADR-03`, `ADR-05`, `ADR-06`, `UQ-01`–`13`, `PRM-05`/`CNF-04` role grants, internal Technical Lead confirmation of `ADR-04`, and closure of `REQ-02` / `CNF-03` (see [21-Stakeholder-Decision-and-Approval-Pack.md](file:///d:/PC/Blogs/pacs/docs/21-Stakeholder-Decision-and-Approval-Pack.md)).
+`ADR-04` (**BullMQ + Redis**) is **`APPROVED`** under project-owner technical direction and is removed from pending blockers (with Redis and MongoDB Atlas **not yet provisioned**). Backend coding remains blocked until formal stakeholder/external sign-off is obtained on the **`19` remaining pending decisions**: `ADR-01` (`PROPOSED — NOT APPROVED` SRS §6 MongoDB Atlas waiver), `ADR-02`, `ADR-03`, `ADR-05`, `ADR-06`, `UQ-01`–`13`, `PRM-05 (SA)`, `CNF-04 (SA/DU)`, `UX-01`/`UX-02`, and closure of `REQ-02` / `CNF-03` (see [21-Stakeholder-Decision-and-Approval-Pack.md](file:///d:/PC/Blogs/pacs/docs/21-Stakeholder-Decision-and-Approval-Pack.md)).

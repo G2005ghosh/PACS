@@ -1,6 +1,6 @@
 # BFMS PACS — Centralized Cooperative Society & PACS Management System
 
-**Current Branch:** `feature/review-only-ui-prototype`  
+**Current Branch:** `main` *(historical UI prototype developed on `feature/review-only-ui-prototype`)*<br/>
 **Status:** **Review-Only UI/UX Prototype & Architecture Pack — NOT Approved for Production Coding**
 
 ---
@@ -10,8 +10,8 @@
 ```text
 pacs/
 ├── frontend/            # Review-only React + TypeScript + Vite UI/UX prototype (DEMO DATA)
-├── backend/             # Planned Node.js + Express + MongoDB Atlas docs ONLY (NO code)
-├── docs/                # SRS analysis, architecture, RBAC, DB, security, audits & reports (00–11)
+├── backend/             # Planned Node.js + Express + TypeScript + MongoDB Atlas + Redis + BullMQ docs ONLY (NO code)
+├── docs/                # SRS analysis, architecture, RBAC, DB, security, audits & reports (00–22)
 ├── BFMS_Pacs_System.docx# Original source SRS v1.0
 ├── CLAUDE.md            # Repository architecture rules & non-negotiables
 ├── README.md            # This file
@@ -29,7 +29,7 @@ npm run dev
 Open the local URL printed by Vite (default `http://localhost:5173`).  
 Use the **DEV ROLE PREVIEW** dropdown in the top bar to preview all 7 SRS roles + provisional Operator Preview.
 
-> **Important:** All frontend data is fictional (`DEMO DATA — NOT LIVE GOVERNMENT DATA`). No backend API, MongoDB Atlas database, real authentication, or payment gateway is connected.
+> **Important:** All frontend data is fictional (`DEMO DATA — NOT LIVE GOVERNMENT DATA`). No backend API, MongoDB Atlas database, Redis instance, real authentication, or payment gateway is connected.
 
 ## Documentation Index
 
