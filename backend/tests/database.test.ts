@@ -6,7 +6,7 @@
  */
 
 import { EventEmitter } from 'node:events';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, type Mock } from 'vitest';
 import { createLogger } from '../src/config/logger.js';
 import {
   buildMongooseConnectOptions,
@@ -17,9 +17,9 @@ import {
 
 interface FakeConnectionState {
   connection: DatabaseConnectionLike & EventEmitter;
-  openUriSpy: ReturnType<typeof vi.fn>;
-  closeSpy: ReturnType<typeof vi.fn>;
-  pingSpy: ReturnType<typeof vi.fn>;
+  openUriSpy: Mock;
+  closeSpy: Mock;
+  pingSpy: Mock<() => Promise<unknown>>;
   setReadyState: (state: number) => void;
   setDb: (db: DatabaseHandleLike | undefined) => void;
 }

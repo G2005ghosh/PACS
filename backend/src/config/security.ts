@@ -2,7 +2,7 @@ import { isIP } from 'node:net';
 import type { CorsOptions } from 'cors';
 import type { HelmetOptions } from 'helmet';
 import { AppError, ErrorCode } from '../shared/errors.js';
-import type { EnvConfig, NodeEnv } from '../types/env.js';
+import type { EnvConfig, JwtAlgorithm, NodeEnv } from '../types/env.js';
 
 const EXPRESS_NAMED_PROXY_SUBNETS = new Set(['loopback', 'linklocal', 'uniquelocal']);
 const FORBIDDEN_TRUST_PROXY_TOKENS = new Set(['true', 'all', '0.0.0.0/0', '::/0']);
@@ -27,6 +27,27 @@ export interface SecurityConfigSummary {
   hasCookieSigningSecret: boolean;
   hasBankDekKeyV1: boolean;
   hasBankHmacPepperV1: boolean;
+}
+
+export interface AuthSecurityConfig {
+  refreshCookieName: 'refresh_token';
+  csrfCookieName: 'csrf_token';
+  refreshCookiePath: '/api/v1/auth';
+  csrfCookiePath: '/';
+  cookieSecure: boolean;
+  sameSite: 'strict';
+  sessionAbsoluteTtl: string;
+  sessionInactivityTimeoutMinutes: number;
+  passwordResetTtlMinutes: number;
+  jwtAlgorithm: JwtAlgorithm;
+  jwtActiveKid: string;
+  jwtIssuer: string;
+  jwtAudience: string;
+  jwtAccessTtl: string;
+  jwtClockSkewSeconds: number;
+  authPepperCurrentVersion: number;
+  availablePepperVersions: readonly number[];
+  argon2SaltLengthBytes: number;
 }
 
 function isValidCidr(token: string): boolean {
@@ -187,5 +208,31 @@ export function getSecurityConfigSummary(env: EnvConfig): SecurityConfigSummary 
     hasCookieSigningSecret: Boolean(env.COOKIE_SIGNING_SECRET),
     hasBankDekKeyV1: Boolean(env.BANK_DEK_KEY_V1),
     hasBankHmacPepperV1: Boolean(env.BANK_HMAC_PEPPER_V1),
+  };
+}
+
+export function getAuthSecurityConfig(env: EnvConfig): AuthSecurityConfig {
+  return {
+    refreshCookieName: 'refresh_token',
+    csrfCookieName: 'csrf_token',
+    refreshCookiePath: '/api/v1/auth',
+    csrfCookiePath: '/',
+    cookieSecure: env.COOKIE_SECURE,
+    sameSite: 'strict',
+    sessionAbsoluteTtl: env.SESSION_ABSOLUTE_TTL,
+    sessionInactivityTimeoutMinutes: env.SESSION_INACTIVITY_TIMEOUT_MINUTES,
+    passwordResetTtlMinutes: env.PASSWORD_RESET_TTL_MINUTES,
+    jwtAlgorithm: env.JWT_ALGORITHM,
+    jwtActiveKid: env.JWT_ACTIVE_KID,
+    jwtIssuer: env.JWT_ISSUER,
+    jwtAudience: env.JWT_AUDIENCE,
+    jwtAccessTtl: env.JWT_ACCESS_TTL,
+    jwtClockSkewSeconds: env.JWT_CLOCK_SKEW_SECONDS,
+    authPepperCurrentVersion: env.AUTH_PEPPER_CURRENT_VERSION,
+    availablePepperVersions: Object.keys(env.AUTH_PEPPERS)
+      .map((version) => Number.parseInt(version, 10))
+      .filter((version) => Number.isSafeInteger(version))
+      .sort((a, b) => a - b),
+    argon2SaltLengthBytes: env.AUTH_ARGON2_SALT_LENGTH,
   };
 }

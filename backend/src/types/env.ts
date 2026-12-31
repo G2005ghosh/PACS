@@ -2,6 +2,8 @@ export type NodeEnv = 'development' | 'test' | 'production';
 
 export type LogLevel = 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'silent';
 
+export type JwtAlgorithm = 'RS256' | 'EdDSA';
+
 export interface EnvConfig {
   NODE_ENV: NodeEnv;
   PORT: number;
@@ -18,14 +20,21 @@ export interface EnvConfig {
   SHUTDOWN_TIMEOUT_MS: number;
   AUTH_PEPPER_CURRENT_VERSION: number;
   AUTH_PEPPER_ACTIVE: string | undefined;
+  AUTH_PEPPERS: Readonly<Record<number, string>>;
   AUTH_ARGON2_SALT_LENGTH: number;
   JWT_ACTIVE_KID: string;
   JWT_PRIVATE_KEY_CURRENT: string | undefined;
   JWT_ISSUER: string;
   JWT_AUDIENCE: string;
   JWT_ACCESS_TTL: string;
+  JWT_ALGORITHM: JwtAlgorithm;
+  JWT_CLOCK_SKEW_SECONDS: number;
   JWT_PUBLIC_KEYS: Readonly<Record<string, string>> | undefined;
+  SESSION_ABSOLUTE_TTL: string;
+  SESSION_INACTIVITY_TIMEOUT_MINUTES: number;
+  PASSWORD_RESET_TTL_MINUTES: number;
   COOKIE_SIGNING_SECRET: string | undefined;
+  COOKIE_SECURE: boolean;
   BANK_DEK_KEY_V1: string | undefined;
   BANK_HMAC_PEPPER_V1: string | undefined;
 }

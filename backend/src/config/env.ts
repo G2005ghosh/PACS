@@ -1,9 +1,11 @@
 import { z } from 'zod';
-import type { EnvConfig } from '../types/env.js';
+import type { EnvConfig, JwtAlgorithm } from '../types/env.js';
 import { parseTrustProxy } from './security.js';
 
 const NODE_ENV_VALUES = ['development', 'test', 'production'] as const;
 const LOG_LEVEL_VALUES = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'] as const;
+const JWT_ALGORITHM_VALUES = ['RS256', 'EdDSA'] as const;
+const AUTH_PEPPER_KEY_PATTERN = /^AUTH_PEPPER_V([1-9]\d*)$/;
 
 function emptyToUndefined(value: string | undefined): string | undefined {
   if (value === undefined) {
@@ -67,6 +69,24 @@ function parseIntegerString(
     return z.NEVER;
   }
   return parsed;
+}
+
+function parsePositiveDuration(
+  raw: string | undefined,
+  defaultValue: string,
+  fieldName: string,
+  ctx: z.RefinementCtx,
+): string {
+  const value = emptyToUndefined(raw) ?? defaultValue;
+  const match = /^(\d+)[smhd]$/.exec(value);
+  if (!match || Number.parseInt(match[1] ?? '0', 10) <= 0) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: [fieldName],
+      message: `${fieldName} must be a positive duration matching <number>(s|m|h|d)`,
+    });
+  }
+  return value;
 }
 
 function validateUriWithProtocols(
@@ -226,6 +246,63 @@ function parseOptionalSecret(
   }
 
   return normalized;
+}
+
+function parseAuthPeppers(
+  raw: Record<string, string | undefined>,
+  activeVersion: number,
+  isProduction: boolean,
+  ctx: z.RefinementCtx,
+): Readonly<Record<number, string>> {
+  const peppers: Record<number, string> = {};
+
+  for (const key of Object.keys(raw)) {
+    const match = AUTH_PEPPER_KEY_PATTERN.exec(key);
+    if (!match) {
+      continue;
+    }
+
+    const version = Number.parseInt(match[1] ?? '0', 10);
+    const normalized = emptyToUndefined(raw[key]);
+    if (normalized === undefined) {
+      continue;
+    }
+
+    if (!Number.isSafeInteger(version) || version < 1 || version > 1000) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [key],
+        message: `${key} version must be between 1 and 1000`,
+      });
+      continue;
+    }
+
+    if (normalized.length < 32) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [key],
+        message: `${key} must be at least 32 characters`,
+      });
+      continue;
+    }
+
+    peppers[version] = normalized;
+  }
+
+  const activePepperKey = `AUTH_PEPPER_V${activeVersion}`;
+  if (
+    isProduction &&
+    peppers[activeVersion] === undefined &&
+    emptyToUndefined(raw[activePepperKey]) === undefined
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: [activePepperKey],
+      message: `${activePepperKey} is required in production`,
+    });
+  }
+
+  return Object.freeze(peppers);
 }
 
 function parsePublicKeysJson(
@@ -478,14 +555,10 @@ const rawEnvSchema = z
       ctx,
     );
 
-    const activePepperKey = `AUTH_PEPPER_V${typeof authPepperCurrentVersion === 'number' ? authPepperCurrentVersion : 1}`;
-    const authPepperActive = parseOptionalSecret(
-      raw[activePepperKey],
-      activePepperKey,
-      32,
-      isProduction,
-      ctx,
-    );
+    const activeVersion =
+      typeof authPepperCurrentVersion === 'number' ? authPepperCurrentVersion : 1;
+    const authPeppers = parseAuthPeppers(raw, activeVersion, isProduction, ctx);
+    const authPepperActive = authPeppers[activeVersion];
 
     const authArgon2SaltLength = parseIntegerString(
       raw['AUTH_ARGON2_SALT_LENGTH'],
@@ -517,18 +590,55 @@ const rawEnvSchema = z
 
     const jwtIssuer = emptyToUndefined(raw['JWT_ISSUER']) ?? 'bfms-pacs-api';
     const jwtAudience = emptyToUndefined(raw['JWT_AUDIENCE']) ?? 'bfms-pacs-web';
+    const jwtAccessTtl = parsePositiveDuration(raw['JWT_ACCESS_TTL'], '15m', 'JWT_ACCESS_TTL', ctx);
 
-    const jwtAccessTtl = emptyToUndefined(raw['JWT_ACCESS_TTL']) ?? '15m';
-    const ttlMatch = /^(\d+)[smhd]$/.exec(jwtAccessTtl);
-    if (!ttlMatch || Number.parseInt(ttlMatch[1] ?? '0', 10) <= 0) {
+    const rawJwtAlgorithm = emptyToUndefined(raw['JWT_ALGORITHM']) ?? 'RS256';
+    const jwtAlgorithmParsed = z.enum(JWT_ALGORITHM_VALUES).safeParse(rawJwtAlgorithm);
+    if (!jwtAlgorithmParsed.success) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        path: ['JWT_ACCESS_TTL'],
-        message: 'JWT_ACCESS_TTL must be a positive duration matching <number>(s|m|h|d)',
+        path: ['JWT_ALGORITHM'],
+        message: `JWT_ALGORITHM must be one of: ${JWT_ALGORITHM_VALUES.join(', ')}`,
       });
     }
+    const jwtAlgorithm: JwtAlgorithm = jwtAlgorithmParsed.success
+      ? jwtAlgorithmParsed.data
+      : 'RS256';
+
+    const jwtClockSkewSeconds = parseIntegerString(
+      raw['JWT_CLOCK_SKEW_SECONDS'],
+      30,
+      'JWT_CLOCK_SKEW_SECONDS',
+      0,
+      60,
+      ctx,
+    );
 
     const jwtPublicKeys = parsePublicKeysJson(raw['JWT_PUBLIC_KEYS_JSON'], isProduction, ctx);
+
+    const sessionAbsoluteTtl = parsePositiveDuration(
+      raw['SESSION_ABSOLUTE_TTL'],
+      '8h',
+      'SESSION_ABSOLUTE_TTL',
+      ctx,
+    );
+    const sessionInactivityTimeoutMinutes = parseIntegerString(
+      raw['SESSION_INACTIVITY_TIMEOUT_MINUTES'],
+      30,
+      'SESSION_INACTIVITY_TIMEOUT_MINUTES',
+      1,
+      1440,
+      ctx,
+    );
+    const passwordResetTtlMinutes = parseIntegerString(
+      raw['PASSWORD_RESET_TTL_MINUTES'],
+      30,
+      'PASSWORD_RESET_TTL_MINUTES',
+      5,
+      1440,
+      ctx,
+    );
+
     const cookieSigningSecret = parseOptionalSecret(
       raw['COOKIE_SIGNING_SECRET'],
       'COOKIE_SIGNING_SECRET',
@@ -536,6 +646,15 @@ const rawEnvSchema = z
       isProduction,
       ctx,
     );
+    const cookieSecure = parseBooleanString(raw['COOKIE_SECURE'], true, 'COOKIE_SECURE', ctx);
+    if (isProduction && cookieSecure === false) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['COOKIE_SECURE'],
+        message: 'COOKIE_SECURE must be "true" in production',
+      });
+    }
+
     const bankDekKeyV1 = parseOptionalSecret(
       raw['BANK_DEK_KEY_V1'],
       'BANK_DEK_KEY_V1',
@@ -567,14 +686,21 @@ const rawEnvSchema = z
       SHUTDOWN_TIMEOUT_MS: shutdownTimeoutMs,
       AUTH_PEPPER_CURRENT_VERSION: authPepperCurrentVersion,
       AUTH_PEPPER_ACTIVE: authPepperActive,
+      AUTH_PEPPERS: authPeppers,
       AUTH_ARGON2_SALT_LENGTH: authArgon2SaltLength,
       JWT_ACTIVE_KID: jwtActiveKid,
       JWT_PRIVATE_KEY_CURRENT: jwtPrivateKeyCurrent,
       JWT_ISSUER: jwtIssuer,
       JWT_AUDIENCE: jwtAudience,
       JWT_ACCESS_TTL: jwtAccessTtl,
+      JWT_ALGORITHM: jwtAlgorithm,
+      JWT_CLOCK_SKEW_SECONDS: jwtClockSkewSeconds,
       JWT_PUBLIC_KEYS: jwtPublicKeys,
+      SESSION_ABSOLUTE_TTL: sessionAbsoluteTtl,
+      SESSION_INACTIVITY_TIMEOUT_MINUTES: sessionInactivityTimeoutMinutes,
+      PASSWORD_RESET_TTL_MINUTES: passwordResetTtlMinutes,
       COOKIE_SIGNING_SECRET: cookieSigningSecret,
+      COOKIE_SECURE: cookieSecure,
       BANK_DEK_KEY_V1: bankDekKeyV1,
       BANK_HMAC_PEPPER_V1: bankHmacPepperV1,
     };

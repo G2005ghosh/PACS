@@ -2,12 +2,21 @@ const SENSITIVE_QUERY_KEYS = new Set([
   'password',
   'passwd',
   'pass',
+  'newpassword',
+  'new_password',
+  'currentpassword',
+  'current_password',
   'secret',
   'token',
   'accesstoken',
   'access_token',
   'refreshtoken',
   'refresh_token',
+  'csrftoken',
+  'csrf_token',
+  'x-csrf-token',
+  'resettoken',
+  'reset_token',
   'apikey',
   'api_key',
   'key',
@@ -88,7 +97,7 @@ export function redactSecretsInText(input: string): string {
       '$1 [REDACTED]',
     )
     .replace(
-      /(["']?)\b(password|passwd|pwd|secret|token|access_token|refresh_token|accesstoken|refreshtoken|pepper|private[_-]?key|cookie|authorization|api[_-]?key|client[_-]?secret|session[_-]?id)\1\s*([:=])\s*(?:("(?:\\[\s\S]|[^"\\])*")|('(?:\\[\s\S]|[^'\\])*')|([^\s&,;'"`#]+))/gi,
+      /(["']?)\b(password|passwd|pwd|new[_-]?password|current[_-]?password|secret|token|access_token|refresh_token|accesstoken|refreshtoken|csrf[_-]?token|reset[_-]?token|pepper|private[_-]?key|cookie|authorization|api[_-]?key|client[_-]?secret|session[_-]?id)\1\s*([:=])\s*(?:("(?:\\[\s\S]|[^"\\])*")|('(?:\\[\s\S]|[^'\\])*')|([^\s&,;'"`#]+))/gi,
       (_match, quote: string, key: string, sep: string, dqVal?: string, sqVal?: string) => {
         const prefix = `${quote}${key}${quote}${sep}`;
         if (dqVal !== undefined) {
