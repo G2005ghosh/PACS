@@ -21,7 +21,8 @@ export const templateEntityParamsSchema = z
 
 export const createUploadBodySchema = z
   .object({
-    entityType: z.enum(UPLOAD_ENTITY_TYPES),
+    // Optional: automatically detected from file headers if omitted; required only when disambiguating.
+    entityType: z.enum(UPLOAD_ENTITY_TYPES).optional(),
     fileName: z.string().trim().min(1, 'fileName is required').max(255),
     mimeType: z.string().trim().max(120).optional(),
     contentBase64: z.string().min(1, 'File content is required'),

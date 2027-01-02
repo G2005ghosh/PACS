@@ -1,14 +1,26 @@
 import { apiRequest, getAccessToken, type ApiPaginationMeta } from './apiClient.ts';
 
-export type UploadEntityType = 'DISTRICTS' | 'SOCIETIES' | 'PACS' | 'DEPARTMENTS';
+export type UploadEntityType =
+  | 'DISTRICTS'
+  | 'SOCIETIES'
+  | 'PACS'
+  | 'DEPARTMENTS'
+  | 'BANK_STATEMENT';
 export type UploadStatus = 'QUEUED' | 'VALIDATING' | 'COMPLETED' | 'PARTIAL' | 'FAILED';
-export type RowValidationStatus = 'VALID' | 'REJECTED' | 'DUPLICATE' | 'FAILED' | 'CORRECTED';
+export type RowValidationStatus =
+  | 'VALID'
+  | 'REJECTED'
+  | 'DUPLICATE'
+  | 'FAILED'
+  | 'CORRECTED'
+  | 'IGNORED';
 
 export interface UploadSummaryDto {
   totalRows: number;
   validRows: number;
   rejectedRows: number;
   duplicateRows: number;
+  ignoredRows?: number;
   failedRows: number;
 }
 
@@ -20,17 +32,22 @@ export interface UploadBatchDto {
   fileFormat: 'CSV' | 'XLSX' | 'XLS' | 'PDF';
   sizeBytes: number;
   sha256: string;
+  storageProvider?: 'local' | 'cloudinary';
+  storageStatus?: 'STORED' | 'FAILED' | 'DELETED';
   scanStatus: 'PENDING' | 'CLEAN' | 'INFECTED';
   districtId: string | null;
   societyId: string | null;
   pacsId: string | null;
   uploadedBy: string;
   uploadedByLoginId: string;
+  uploadedByRole?: string;
+  targetLabel?: string | null;
   uploadedAt: string;
   status: UploadStatus;
   statusMessage: string | null;
   summary: UploadSummaryDto;
   parentUploadId: string | null;
+  version?: number;
 }
 
 export interface UploadRowDto {
@@ -40,7 +57,8 @@ export interface UploadRowDto {
   keyIdentifier: string | null;
   rawData: Record<string, string>;
   validationStatus: RowValidationStatus;
-  errors: Array<{ field: string; message: string }>;
+  errors: Array<{ field: string; message: string; rejectedValue?: string | null }>;
+  ignoreReason?: string | null;
   duplicateOfId: string | null;
 }
 
@@ -119,10 +137,13 @@ export const uploadsApi = {
   },
 
   async createUpload(payload: {
-    entityType: UploadEntityType;
+    entityType?: UploadEntityType;
     fileName: string;
     mimeType?: string;
     contentBase64: string;
+    districtId?: string | null;
+    societyId?: string | null;
+    pacsId?: string | null;
   }): Promise<UploadBatchDto> {
     const res = await apiRequest<{ upload: UploadBatchDto }>('/uploads', {
       method: 'POST',
@@ -187,5 +208,43 @@ export const uploadsApi = {
       `/uploads/${encodeURIComponent(uploadId)}/rows/export`,
       `${uploadRef}_rejected_rows.csv`,
     );
+  },
+
+  async deleteUpload(
+    uploadId: string,
+    confirmUploadRef: string,
+    expectedVersion?: number,
+  ): Promise<{
+    deleted: true;
+    permanent: true;
+    id: string;
+    uploadRef: string;
+    deletedRowsCount: number;
+    storageRemoved: boolean;
+    deletedAt: string;
+  }> {
+    const headers: Record<string, string> = {
+      'X-Confirm-Upload-Ref': confirmUploadRef,
+    };
+    if (expectedVersion !== undefined) {
+      headers['If-Match'] = `"v${expectedVersion}"`;
+    }
+    const res = await apiRequest<{
+      deleted: true;
+      permanent: true;
+      id: string;
+      uploadRef: string;
+      deletedRowsCount: number;
+      storageRemoved: boolean;
+      deletedAt: string;
+    }>(`/uploads/${encodeURIComponent(uploadId)}`, {
+      method: 'DELETE',
+      headers,
+      requiresAuth: true,
+    });
+    if (!res.data?.deleted) {
+      throw new Error('Malformed upload deletion response.');
+    }
+    return res.data;
   },
 };

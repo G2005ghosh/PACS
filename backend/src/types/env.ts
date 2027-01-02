@@ -46,4 +46,8 @@ export interface EnvConfig {
   CLOUDINARY_CLOUD_NAME: string | undefined;
   CLOUDINARY_API_KEY: string | undefined;
   CLOUDINARY_API_SECRET: string | undefined;
+  CLAMAV_ENABLED: boolean;
+  CLAMAV_HOST: string;
+  CLAMAV_PORT: number;
+  CLAMAV_TIMEOUT_MS: number;
 }

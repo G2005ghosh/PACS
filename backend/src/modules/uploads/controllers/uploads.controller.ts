@@ -38,6 +38,7 @@ export interface UploadsController {
   listRows(req: Request, res: Response): Promise<void>;
   exportRejectedRows(req: Request, res: Response): Promise<void>;
   downloadUpload(req: Request, res: Response): Promise<void>;
+  deleteUpload(req: Request, res: Response): Promise<void>;
 }
 
 export function createUploadsController(service: UploadsService): UploadsController {
@@ -118,6 +119,25 @@ export function createUploadsController(service: UploadsService): UploadsControl
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cache-Control', 'no-store');
       res.status(200).send(file.buffer);
+    },
+
+    async deleteUpload(req, res) {
+      const meta = getMeta(req);
+      const rawConfirm = req.headers['x-confirm-upload-ref'];
+      const confirmRef =
+        typeof rawConfirm === 'string'
+          ? rawConfirm
+          : typeof (req.body as { confirmUploadRef?: unknown } | undefined)?.confirmUploadRef ===
+              'string'
+            ? (req.body as { confirmUploadRef: string }).confirmUploadRef
+            : undefined;
+      const result = await service.deleteUpload(
+        String(req.params['id']),
+        req.headers['if-match'],
+        confirmRef,
+        meta,
+      );
+      sendSuccess(res, 200, result, meta.requestId);
     },
   };
 }

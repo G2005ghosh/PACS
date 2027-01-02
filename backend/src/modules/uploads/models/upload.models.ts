@@ -6,7 +6,13 @@ import { SocietySchema, type SocietyRecord } from '../../masters/models/society.
 import { PacsSchema, type PacsRecord } from '../../masters/models/pacs.model.js';
 import { DepartmentSchema, type DepartmentRecord } from '../../rbac/models/department.model.js';
 
-export const UPLOAD_ENTITY_TYPES = ['DISTRICTS', 'SOCIETIES', 'PACS', 'DEPARTMENTS'] as const;
+export const UPLOAD_ENTITY_TYPES = [
+  'DISTRICTS',
+  'SOCIETIES',
+  'PACS',
+  'DEPARTMENTS',
+  'BANK_STATEMENT',
+] as const;
 export type UploadEntityType = (typeof UPLOAD_ENTITY_TYPES)[number];
 
 export const UPLOAD_STATUSES = ['QUEUED', 'VALIDATING', 'COMPLETED', 'PARTIAL', 'FAILED'] as const;
@@ -18,6 +24,7 @@ export const ROW_VALIDATION_STATUSES = [
   'DUPLICATE',
   'FAILED',
   'CORRECTED',
+  'IGNORED',
 ] as const;
 export type RowValidationStatus = (typeof ROW_VALIDATION_STATUSES)[number];
 
@@ -62,6 +69,7 @@ export interface DataUploadSummary {
   validRows: number;
   rejectedRows: number;
   duplicateRows: number;
+  ignoredRows?: number;
   failedRows: number;
 }
 
@@ -77,12 +85,17 @@ export interface DataUploadRecord {
   pacsId: Types.ObjectId | null;
   uploadedBy: Types.ObjectId;
   uploadedByLoginId: string;
+  uploadedByRole?: string;
+  targetLabel?: string | null;
   uploadedAt: Date;
   status: UploadStatus;
   statusMessage: string | null;
   summary: DataUploadSummary;
   parentUploadId: Types.ObjectId | null;
+  version: number;
   isDeleted: boolean;
+  deletedAt: Date | null;
+  deletedBy: Types.ObjectId | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -90,6 +103,7 @@ export interface DataUploadRecord {
 export interface UploadRowError {
   field: string;
   message: string;
+  rejectedValue?: string | null;
 }
 
 export interface UploadRowRecord {
@@ -100,6 +114,7 @@ export interface UploadRowRecord {
   rawData: Record<string, string>;
   validationStatus: RowValidationStatus;
   errors: UploadRowError[];
+  ignoreReason?: string | null;
   duplicateOfId: Types.ObjectId | null;
   districtId: Types.ObjectId | null;
   societyId: Types.ObjectId | null;
@@ -143,6 +158,7 @@ const DataUploadSummarySchema = new Schema<DataUploadSummary>(
     validRows: { type: Number, required: true, default: 0, min: 0 },
     rejectedRows: { type: Number, required: true, default: 0, min: 0 },
     duplicateRows: { type: Number, required: true, default: 0, min: 0 },
+    ignoredRows: { type: Number, required: false, default: 0, min: 0 },
     failedRows: { type: Number, required: true, default: 0, min: 0 },
   },
   { _id: false },
@@ -160,12 +176,17 @@ export const DataUploadSchema = new Schema<DataUploadRecord>(
     pacsId: { type: Schema.Types.ObjectId, default: null },
     uploadedBy: { type: Schema.Types.ObjectId, required: true },
     uploadedByLoginId: { type: String, required: true, trim: true },
+    uploadedByRole: { type: String, required: false, default: 'CENTRAL_ADMIN', trim: true },
+    targetLabel: { type: String, required: false, default: null, trim: true, maxlength: 200 },
     uploadedAt: { type: Date, required: true },
     status: { type: String, enum: UPLOAD_STATUSES, required: true, default: 'QUEUED' },
     statusMessage: { type: String, default: null, maxlength: 500 },
     summary: { type: DataUploadSummarySchema, required: true },
     parentUploadId: { type: Schema.Types.ObjectId, default: null },
+    version: { type: Number, default: 1, min: 1 },
     isDeleted: { type: Boolean, default: false },
+    deletedAt: { type: Date, default: null },
+    deletedBy: { type: Schema.Types.ObjectId, default: null },
   },
   { collection: 'data_uploads', timestamps: true },
 );
@@ -177,6 +198,7 @@ const UploadRowErrorSchema = new Schema<UploadRowError>(
   {
     field: { type: String, required: true, trim: true },
     message: { type: String, required: true, trim: true },
+    rejectedValue: { type: String, required: false, default: null },
   },
   { _id: false },
 );
@@ -189,6 +211,7 @@ export const UploadRowSchema = new Schema<UploadRowRecord>(
     rawData: { type: Schema.Types.Mixed, required: true, default: {} },
     validationStatus: { type: String, enum: ROW_VALIDATION_STATUSES, required: true },
     errors: { type: [UploadRowErrorSchema], required: true, default: [] },
+    ignoreReason: { type: String, required: false, default: null, trim: true, maxlength: 300 },
     duplicateOfId: { type: Schema.Types.ObjectId, default: null },
     districtId: { type: Schema.Types.ObjectId, default: null },
     societyId: { type: Schema.Types.ObjectId, default: null },

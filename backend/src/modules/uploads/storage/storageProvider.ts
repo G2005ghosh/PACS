@@ -31,6 +31,7 @@ export interface StorageProvider {
   readonly name: StorageProviderName;
   store(input: StoreFileInput): Promise<StoredFileResult>;
   delete(ref: DeleteFileRef): Promise<void>;
+  deletePermanent?(ref: DeleteFileRef): Promise<{ removed: boolean }>;
   readBuffer?(ref: DeleteFileRef): Promise<Buffer>;
   getSignedDownloadUrl?(ref: DeleteFileRef, expiresInSeconds?: number): Promise<SignedUrlResult>;
 }

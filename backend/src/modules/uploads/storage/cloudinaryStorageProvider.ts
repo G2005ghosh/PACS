@@ -153,6 +153,36 @@ export function createCloudinaryStorageProvider(
         .catch(() => undefined);
     },
 
+    async deletePermanent(ref: DeleteFileRef): Promise<{ removed: boolean }> {
+      if (!ref.cloudinaryPublicId) {
+        return { removed: false };
+      }
+      try {
+        const res = (await client.uploader.destroy(ref.cloudinaryPublicId, {
+          resource_type: ref.resourceType ?? 'raw',
+          type: 'authenticated',
+          invalidate: true,
+        })) as { result?: string } | undefined;
+        const resultStr = String(res?.result ?? '').toLowerCase();
+        if (resultStr === 'ok') {
+          return { removed: true };
+        }
+        if (resultStr === 'not found') {
+          return { removed: false };
+        }
+        throw new ServiceUnavailableError(
+          `Cloudinary permanent deletion returned unexpected result: ${resultStr || 'empty'}`,
+          ErrorCode.EXTERNAL_API_UNAVAILABLE,
+        );
+      } catch (err) {
+        if (err instanceof ServiceUnavailableError) throw err;
+        throw new ServiceUnavailableError(
+          'Cloudinary permanent asset deletion failed; database record preserved for safe retry',
+          ErrorCode.EXTERNAL_API_UNAVAILABLE,
+        );
+      }
+    },
+
     async getSignedDownloadUrl(
       ref: DeleteFileRef,
       expiresInSeconds = DEFAULT_SIGNED_URL_TTL_SECONDS,

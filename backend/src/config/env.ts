@@ -1226,6 +1226,17 @@ const rawEnvSchema = z
       CLOUDINARY_CLOUD_NAME: cloudinaryCloudName,
       CLOUDINARY_API_KEY: cloudinaryApiKey,
       CLOUDINARY_API_SECRET: cloudinaryApiSecret,
+      CLAMAV_ENABLED: parseBooleanString(raw['CLAMAV_ENABLED'], false, 'CLAMAV_ENABLED', ctx),
+      CLAMAV_HOST: emptyToUndefined(raw['CLAMAV_HOST']) ?? '127.0.0.1',
+      CLAMAV_PORT: parseIntegerString(raw['CLAMAV_PORT'], 3310, 'CLAMAV_PORT', 1, 65535, ctx),
+      CLAMAV_TIMEOUT_MS: parseIntegerString(
+        raw['CLAMAV_TIMEOUT_MS'],
+        15000,
+        'CLAMAV_TIMEOUT_MS',
+        1000,
+        120000,
+        ctx,
+      ),
     };
   });
 

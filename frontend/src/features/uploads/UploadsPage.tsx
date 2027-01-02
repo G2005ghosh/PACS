@@ -10,6 +10,7 @@ import {
   RotateCcw,
   Search,
   ShieldCheck,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -44,13 +45,14 @@ const ENTITY_OPTIONS: Array<{ value: UploadEntityType; label: string }> = [
   { value: 'SOCIETIES', label: 'Societies Master' },
   { value: 'PACS', label: 'PACS Master' },
   { value: 'DEPARTMENTS', label: 'Departments Master' },
+  { value: 'BANK_STATEMENT', label: 'ERP Bank Statement (UQ-06)' },
 ];
 
 const ACCEPTED_EXTENSIONS = ['.csv', '.xlsx', '.xls', '.pdf'];
 const MAX_UPLOAD_SIZE_MB = 5;
 
 export const UploadsPage: React.FC = () => {
-  const { effectiveScope, hasPerm, isCentralAdmin, notify } = useApp();
+  const { effectiveScope, hasPerm, isCentralAdmin, notify, roleKey } = useApp();
   const scopeLabel = formatScopeBadge(effectiveScope);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const reuploadInputRef = useRef<HTMLInputElement>(null);
@@ -59,7 +61,10 @@ export const UploadsPage: React.FC = () => {
   const canReupload = isCentralAdmin || hasPerm('uploads:reupload');
   const canExport = isCentralAdmin || hasPerm('uploads:export');
 
-  const [entityType, setEntityType] = useState<UploadEntityType>('DISTRICTS');
+  // Optional template override ONLY used for CSV template downloads or ambiguous-file disambiguation
+  const [templateType, setTemplateType] = useState<UploadEntityType>('DISTRICTS');
+  const [ambiguousCandidates, setAmbiguousCandidates] = useState<UploadEntityType[]>([]);
+  const [confirmedEntityType, setConfirmedEntityType] = useState<UploadEntityType | ''>('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -90,6 +95,48 @@ export const UploadsPage: React.FC = () => {
   const [reuploadFile, setReuploadFile] = useState<File | null>(null);
   const [reuploadError, setReuploadError] = useState<string | null>(null);
   const [reuploading, setReuploading] = useState(false);
+
+  // Soft Delete modal (CENTRAL_ADMIN only)
+  const [deleteTarget, setDeleteTarget] = useState<UploadBatchDto | null>(null);
+  const [deleteConfirmRef, setDeleteConfirmRef] = useState('');
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const handleConfirmDelete = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deleteTarget) return;
+    if (deleteConfirmRef.trim() !== deleteTarget.uploadRef) {
+      setDeleteError(`Please type "${deleteTarget.uploadRef}" exactly to confirm permanent deletion.`);
+      return;
+    }
+    setDeleteError(null);
+    setDeleting(true);
+    try {
+      const res = await uploadsApi.deleteUpload(
+        deleteTarget.id,
+        deleteConfirmRef.trim(),
+        deleteTarget.version ?? 1,
+      );
+      const removedRef = deleteTarget.uploadRef;
+      if (activeBatch?.id === deleteTarget.id) {
+        setActiveBatch(null);
+        setRows([]);
+        setRowsTotal(0);
+      }
+      setDeleteTarget(null);
+      setDeleteConfirmRef('');
+      notify(
+        `Permanently deleted ${removedRef} (${res.deletedRowsCount} rows removed; storage removed: ${res.storageRemoved ? 'yes' : 'already absent'}). Audit log retained.`,
+      );
+      await loadUploads();
+    } catch (err) {
+      setDeleteError(
+        err instanceof ApiClientError ? err.message : 'Unable to permanently delete upload batch.',
+      );
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const loadUploads = useCallback(async () => {
     setLoading(true);
@@ -173,6 +220,8 @@ export const UploadsPage: React.FC = () => {
       return;
     }
     setFileError(null);
+    setAmbiguousCandidates([]);
+    setConfirmedEntityType('');
     setSelectedFile(file);
   };
 
@@ -183,19 +232,36 @@ export const UploadsPage: React.FC = () => {
     try {
       const contentBase64 = await fileToBase64(selectedFile);
       const batch = await uploadsApi.createUpload({
-        entityType,
+        ...(confirmedEntityType ? { entityType: confirmedEntityType } : {}),
         fileName: selectedFile.name,
         mimeType: selectedFile.type || undefined,
         contentBase64,
       });
       setSelectedFile(null);
+      setAmbiguousCandidates([]);
+      setConfirmedEntityType('');
       if (fileInputRef.current) fileInputRef.current.value = '';
       setActiveBatch(batch);
       setRowTab('ALL');
       setRowsPage(1);
-      notify(`Batch ${batch.uploadRef} processed (${batch.status}).`);
+      notify(`Batch ${batch.uploadRef} auto-detected as ${batch.entityType} (${batch.status}).`);
       await loadUploads();
     } catch (err) {
+      if (err instanceof ApiClientError && Array.isArray(err.details)) {
+        const candidates = err.details
+          .map((d) => (typeof d === 'object' && d !== null ? (d as { code?: string }).code : undefined))
+          .filter((c): c is UploadEntityType =>
+            c === 'DISTRICTS' ||
+            c === 'SOCIETIES' ||
+            c === 'PACS' ||
+            c === 'DEPARTMENTS' ||
+            c === 'BANK_STATEMENT',
+          );
+        if (candidates.length > 1) {
+          setAmbiguousCandidates(candidates);
+          setConfirmedEntityType(candidates[0]!);
+        }
+      }
       setFileError(
         err instanceof ApiClientError ? err.message : 'Unable to upload file to backend.',
       );
@@ -263,7 +329,11 @@ export const UploadsPage: React.FC = () => {
 
       <div style={{ marginBottom: 16 }}>
         <Notice variant="info">
-          <strong>Live Dry-Run Validation Mode:</strong> CSV uploads are validated live against MongoDB Atlas master records (<code>DISTRICTS</code>, <code>SOCIETIES</code>, <code>PACS</code>, <code>DEPARTMENTS</code>) with duplicate and parent-child integrity checks. <strong>No master records are bulk-inserted</strong> without explicit approval. Files remain <code>scanStatus: PENDING</code> (downloads locked with HTTP 423 per <code>SEC-03</code>) until an antivirus scanner is provisioned.
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, fontSize: 13 }}>
+            <span><strong>Uploading as:</strong> <code>{roleKey}</code> (server-verified)</span>
+            <span><strong>Data Owner / Jurisdiction:</strong> {scopeLabel}</span>
+            <span><strong>Mode:</strong> Smart Auto-Detect &amp; Dry-Run Staging (no production inserts)</span>
+          </div>
         </Notice>
       </div>
 
@@ -318,28 +388,30 @@ export const UploadsPage: React.FC = () => {
         <div className="card">
           <div className="card-header">
             <div>
-              <h3 className="card-title">New Data Upload Batch</h3>
+              <h3 className="card-title">Smart File Upload (Auto-Detect Schema)</h3>
               <div style={{ fontSize: 12, color: 'var(--text-soft)', marginTop: 2 }}>
-                CSV runs full row validation; XLSX/XLS/PDF run magic-byte &amp; ZIP-bomb checks
+                Simply drop a CSV or XLSX file — data type is detected from actual headers &amp; content
               </div>
             </div>
-            <Badge variant="success">LIVE</Badge>
+            <Badge variant="success">AUTO-DETECT</Badge>
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }}>
-              <span style={{ fontWeight: 600 }}>Entity Template</span>
-              <select
-                className="select"
-                value={entityType}
-                onChange={(e) => setEntityType(e.target.value as UploadEntityType)}
-                disabled={submitting}
-              >
-                {ENTITY_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>{opt.label}</option>
-                ))}
-              </select>
-            </label>
+            {ambiguousCandidates.length > 0 && (
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }}>
+                <span style={{ fontWeight: 600 }}>Ambiguous schema — confirm data type</span>
+                <select
+                  className="select"
+                  value={confirmedEntityType}
+                  onChange={(e) => setConfirmedEntityType(e.target.value as UploadEntityType)}
+                  disabled={submitting}
+                >
+                  {ambiguousCandidates.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              </label>
+            )}
 
             <div
               role="button"
@@ -401,25 +473,36 @@ export const UploadsPage: React.FC = () => {
               </div>
             )}
 
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
                 disabled={!canUpload || !selectedFile || submitting}
                 onClick={() => void handleSubmitUpload()}
               >
-                <Upload size={14} /> {submitting ? 'Validating...' : 'Upload & Validate Batch'}
+                <Upload size={14} /> {submitting ? 'Detecting & Validating...' : 'Upload & Auto-Validate'}
               </button>
+              <select
+                className="select"
+                style={{ maxWidth: 200, fontSize: 12 }}
+                value={templateType}
+                onChange={(e) => setTemplateType(e.target.value as UploadEntityType)}
+                aria-label="Template format"
+              >
+                {ENTITY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
               <button
                 type="button"
                 className="btn btn-sm"
                 onClick={() =>
-                  void uploadsApi.downloadTemplate(entityType).catch((err) => {
+                  void uploadsApi.downloadTemplate(templateType).catch((err) => {
                     notify(err instanceof Error ? err.message : 'Template download failed.');
                   })
                 }
               >
-                <Download size={14} /> Download {entityType} CSV Template
+                <Download size={14} /> Download Template
               </button>
             </div>
           </div>
@@ -502,12 +585,14 @@ export const UploadsPage: React.FC = () => {
                   <tr>
                     <th>Batch Ref</th>
                     <th>File</th>
-                    <th>Entity</th>
+                    <th>Detected Type</th>
                     <th>Uploaded By</th>
+                    <th>Role</th>
+                    <th>Target</th>
                     <th>Total</th>
                     <th>Valid</th>
                     <th>Rejected</th>
-                    <th>Dup</th>
+                    <th>Ignored</th>
                     <th>Scan</th>
                     <th>Status</th>
                     <th>Actions</th>
@@ -525,10 +610,12 @@ export const UploadsPage: React.FC = () => {
                       </td>
                       <td><Badge variant="info">{u.entityType}</Badge></td>
                       <td><code>{u.uploadedByLoginId}</code></td>
+                      <td><Badge variant="neutral">{u.uploadedByRole ?? 'CENTRAL_ADMIN'}</Badge></td>
+                      <td style={{ fontSize: 12 }}>{u.targetLabel ?? 'All Jurisdictions'}</td>
                       <td>{u.summary.totalRows}</td>
                       <td>{u.summary.validRows}</td>
                       <td>{u.summary.rejectedRows}</td>
-                      <td>{u.summary.duplicateRows}</td>
+                      <td>{u.summary.ignoredRows ?? 0}</td>
                       <td><Badge variant={u.scanStatus === 'CLEAN' ? 'success' : 'warning'}>{u.scanStatus}</Badge></td>
                       <td><Badge variant={statusVariant(u.status)}>{u.status}</Badge></td>
                       <td>
@@ -539,6 +626,20 @@ export const UploadsPage: React.FC = () => {
                           {canReupload && (
                             <button type="button" className="btn btn-sm" onClick={() => { setReuploadBatch(u); setReuploadFile(null); setReuploadError(null); }}>
                               <RotateCcw size={13} /> Re-upload
+                            </button>
+                          )}
+                          {isCentralAdmin && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}
+                              onClick={() => {
+                                setDeleteTarget(u);
+                                setDeleteConfirmRef('');
+                                setDeleteError(null);
+                              }}
+                            >
+                              <Trash2 size={13} /> Delete
                             </button>
                           )}
                         </div>
@@ -565,7 +666,7 @@ export const UploadsPage: React.FC = () => {
             </div>
           </div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            {(['ALL', 'VALID', 'REJECTED', 'DUPLICATE', 'FAILED'] as const).map((tab) => (
+            {(['ALL', 'VALID', 'REJECTED', 'DUPLICATE', 'IGNORED', 'FAILED'] as const).map((tab) => (
               <button
                 key={tab}
                 type="button"
@@ -626,14 +727,21 @@ export const UploadsPage: React.FC = () => {
                   {rows.map((r) => (
                     <tr key={r.id}>
                       <td>{r.rowNumber}</td>
-                      <td><code>{r.keyIdentifier ?? '—'}</code></td>
+                      <td>
+                        <code>{r.keyIdentifier ?? r.rawData?.['Number']?.slice(0, 48) ?? '—'}</code>
+                      </td>
                       <td><Badge variant={statusVariant(r.validationStatus)}>{r.validationStatus}</Badge></td>
                       <td style={{ fontSize: 12.5 }}>
-                        {r.errors.length === 0
-                          ? 'Valid'
-                          : r.errors.map((e, i) => (
-                              <div key={i}><strong>{e.field}:</strong> {e.message}</div>
-                            ))}
+                        {r.validationStatus === 'IGNORED'
+                          ? <span><strong>IGNORED:</strong> {r.ignoreReason ?? 'Non-business row'}</span>
+                          : r.errors.length === 0
+                            ? 'Valid'
+                            : r.errors.map((e, i) => (
+                                <div key={i}>
+                                  <strong>{e.field}:</strong> {e.message}
+                                  {e.rejectedValue ? ` (value: "${e.rejectedValue}")` : ''}
+                                </div>
+                              ))}
                       </td>
                     </tr>
                   ))}
@@ -681,6 +789,64 @@ export const UploadsPage: React.FC = () => {
               }}
               disabled={reuploading}
             />
+          </form>
+        )}
+      </Modal>
+
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => !deleting && setDeleteTarget(null)}
+        title={deleteTarget ? `Permanently Delete Upload — ${deleteTarget.uploadRef}` : 'Permanently Delete Upload'}
+        footer={
+          <>
+            <button type="button" className="btn" onClick={() => setDeleteTarget(null)} disabled={deleting}>
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="delete-upload-form"
+              className="btn btn-primary"
+              style={{ background: 'var(--danger)', borderColor: 'var(--danger)' }}
+              disabled={deleting || deleteConfirmRef.trim() !== (deleteTarget?.uploadRef ?? '')}
+            >
+              {deleting ? 'Deleting Permanently...' : 'Permanently Delete'}
+            </button>
+          </>
+        }
+      >
+        {deleteTarget && (
+          <form id="delete-upload-form" onSubmit={(e) => void handleConfirmDelete(e)} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {deleteError && <Notice variant="danger">{deleteError}</Notice>}
+            <Notice variant="danger">
+              <div>
+                <strong>Permanent Deletion — This CANNOT be undone.</strong>
+                <div style={{ fontSize: 12.5, marginTop: 4 }}>
+                  <strong>Batch Ref:</strong> <code>{deleteTarget.uploadRef}</code>
+                </div>
+                <div style={{ fontSize: 12.5, marginTop: 2 }}>
+                  <strong>File:</strong> {deleteTarget.fileName} ({deleteTarget.storageProvider})
+                </div>
+                <p style={{ margin: '6px 0 0', fontSize: 12.5 }}>
+                  This will permanently remove the upload batch, all associated validation rows, attachment metadata, and the underlying stored file ({deleteTarget.storageProvider === 'cloudinary' ? 'Cloudinary authenticated asset' : 'private local file'}). Immutable audit logs are retained permanently.
+                </p>
+              </div>
+            </Notice>
+            <label className="form-field">
+              <span className="form-label">
+                Type <code>{deleteTarget.uploadRef}</code> to confirm permanent deletion *
+              </span>
+              <input
+                className="input"
+                autoComplete="off"
+                placeholder={deleteTarget.uploadRef}
+                value={deleteConfirmRef}
+                onChange={(e) => {
+                  setDeleteConfirmRef(e.target.value);
+                  setDeleteError(null);
+                }}
+                disabled={deleting}
+              />
+            </label>
           </form>
         )}
       </Modal>

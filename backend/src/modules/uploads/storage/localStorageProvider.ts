@@ -45,6 +45,19 @@ export function createLocalStorageProvider(storageDir: string): StorageProvider 
       await fs.unlink(targetPath).catch(() => undefined);
     },
 
+    async deletePermanent(ref: DeleteFileRef): Promise<{ removed: boolean }> {
+      const targetPath = resolveSafePath(ref.storageKey);
+      try {
+        await fs.unlink(targetPath);
+        return { removed: true };
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+          return { removed: false };
+        }
+        throw err;
+      }
+    },
+
     async readBuffer(ref: DeleteFileRef): Promise<Buffer> {
       const targetPath = resolveSafePath(ref.storageKey);
       return fs.readFile(targetPath);

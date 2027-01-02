@@ -103,5 +103,12 @@ export function createUploadsRouter(deps: CreateUploadsRouterDeps): Router {
     asyncHandler((req, res) => controller.downloadUpload(req, res)),
   );
 
+  router.delete(
+    '/:id',
+    ...guard('uploads:delete'),
+    validateRequest({ params: uploadIdParamsSchema }),
+    asyncHandler((req, res) => controller.deleteUpload(req, res)),
+  );
+
   return router;
 }

@@ -4,6 +4,7 @@ import { Types } from 'mongoose';
 import type { AppLogger } from '../../../config/logger.js';
 import {
   AppError,
+  ConflictError,
   ErrorCode,
   ForbiddenError,
   NotFoundError,
@@ -29,7 +30,13 @@ import {
   parseCsvBuffer,
   sanitizeCsvCell,
   validateAndDecodeUpload,
+  type ParsedCsvResult,
 } from '../security/fileValidation.js';
+import { parseXlsxBuffer } from '../security/xlsxParser.js';
+import {
+  classifyIgnoredRow,
+  detectSchemaFromHeaders,
+} from '../security/schemaDetector.js';
 import {
   createLocalStorageProvider,
   type StorageProvider,
@@ -77,6 +84,11 @@ export const UPLOAD_TEMPLATES: Readonly<Record<UploadEntityType, UploadTemplateS
     requiredHeaders: ['code', 'name', 'level'],
     optionalHeaders: ['description', 'districtCode', 'societyCode', 'pacsCode'],
   },
+  BANK_STATEMENT: {
+    entityType: 'BANK_STATEMENT',
+    requiredHeaders: ['Account Name', 'Opening', 'Debit', 'Credit', 'Closing'],
+    optionalHeaders: ['Number', 'Difference (H-N)'],
+  },
 };
 
 export interface UploadBatchDto {
@@ -95,11 +107,14 @@ export interface UploadBatchDto {
   pacsId: string | null;
   uploadedBy: string;
   uploadedByLoginId: string;
+  uploadedByRole: string;
+  targetLabel: string | null;
   uploadedAt: string;
   status: UploadStatus;
   statusMessage: string | null;
   summary: DataUploadRecord['summary'];
   parentUploadId: string | null;
+  version: number;
 }
 
 export interface UploadRowDto {
@@ -110,6 +125,7 @@ export interface UploadRowDto {
   rawData: Record<string, string>;
   validationStatus: UploadRowRecord['validationStatus'];
   errors: UploadRowError[];
+  ignoreReason: string | null;
   duplicateOfId: string | null;
 }
 
@@ -183,11 +199,21 @@ function toBatchDto(doc: DataUploadRecord, att: AttachmentRecord | null): Upload
     pacsId: doc.pacsId ? doc.pacsId.toString() : null,
     uploadedBy: doc.uploadedBy.toString(),
     uploadedByLoginId: doc.uploadedByLoginId,
+    uploadedByRole: doc.uploadedByRole ?? 'CENTRAL_ADMIN',
+    targetLabel: doc.targetLabel ?? null,
     uploadedAt: doc.uploadedAt.toISOString(),
     status: doc.status,
     statusMessage: doc.statusMessage ?? null,
-    summary: doc.summary,
+    summary: {
+      totalRows: doc.summary?.totalRows ?? 0,
+      validRows: doc.summary?.validRows ?? 0,
+      rejectedRows: doc.summary?.rejectedRows ?? 0,
+      duplicateRows: doc.summary?.duplicateRows ?? 0,
+      ignoredRows: doc.summary?.ignoredRows ?? 0,
+      failedRows: doc.summary?.failedRows ?? 0,
+    },
     parentUploadId: doc.parentUploadId ? doc.parentUploadId.toString() : null,
+    version: typeof doc.version === 'number' && doc.version >= 1 ? doc.version : 1,
   };
 }
 
@@ -200,6 +226,7 @@ function toRowDto(row: UploadRowRecord): UploadRowDto {
     rawData: row.rawData ?? {},
     validationStatus: row.validationStatus,
     errors: row.errors ?? [],
+    ignoreReason: row.ignoreReason ?? null,
     duplicateOfId: row.duplicateOfId ? row.duplicateOfId.toString() : null,
   };
 }
@@ -243,10 +270,12 @@ export function createUploadsService(deps: UploadsServiceDeps) {
     });
   }
 
-  async function validateCsvRowsAgainstMasters(
+  async function validateTabularRowsAgainstMasters(
     entityType: UploadEntityType,
-    csvBuffer: Buffer,
+    parsed: ParsedCsvResult,
+    formatLabel: 'CSV' | 'XLSX',
     scopeIds: { districtId: Types.ObjectId | null; societyId: Types.ObjectId | null; pacsId: Types.ObjectId | null },
+    uploaderScope: ResolvedUserScope,
   ): Promise<{
     rows: Array<Omit<UploadRowRecord, '_id' | 'uploadId' | 'createdAt' | 'updatedAt'>>;
     summary: DataUploadRecord['summary'];
@@ -254,13 +283,12 @@ export function createUploadsService(deps: UploadsServiceDeps) {
     statusMessage: string;
   }> {
     const models = requireUploadsModels(getDatabaseConnection);
-    const parsed = parseCsvBuffer(csvBuffer);
     const spec = UPLOAD_TEMPLATES[entityType];
     const headerSet = new Set(parsed.headers.map((h) => h.trim()));
     const missingHeaders = spec.requiredHeaders.filter((h) => !headerSet.has(h));
     if (missingHeaders.length > 0) {
       throw new ValidationError(
-        `Missing required CSV header column(s): ${missingHeaders.join(', ')}`,
+        `Missing required ${formatLabel} header column(s): ${missingHeaders.join(', ')}`,
       );
     }
 
@@ -281,42 +309,96 @@ export function createUploadsService(deps: UploadsServiceDeps) {
     let validRows = 0;
     let rejectedRows = 0;
     let duplicateRows = 0;
+    let ignoredRows = 0;
     const failedRows = 0;
 
     for (const row of parsed.rows) {
+      // Explicit IGNORED classification for truly blank / TOTAL / disclaimer rows only
+      const ignoreReason = classifyIgnoredRow(entityType, row.data);
+      if (ignoreReason !== null) {
+        ignoredRows += 1;
+        evaluated.push({
+          rowNumber: row.rowNumber,
+          keyIdentifier: (row.data['Number'] ?? '').trim().slice(0, 60) || null,
+          rawData: row.data,
+          validationStatus: 'IGNORED',
+          errors: [],
+          ignoreReason,
+          duplicateOfId: null,
+          districtId: scopeIds.districtId,
+          societyId: scopeIds.societyId,
+          pacsId: scopeIds.pacsId,
+        });
+        continue;
+      }
+
       const errors: UploadRowError[] = [];
       let isDuplicate = false;
       let duplicateOfId: Types.ObjectId | null = null;
 
       for (const reqHeader of spec.requiredHeaders) {
         if (!row.data[reqHeader] || row.data[reqHeader]!.trim() === '') {
-          errors.push({ field: reqHeader, message: `Required field "${reqHeader}" is empty` });
+          errors.push({
+            field: reqHeader,
+            rejectedValue: row.data[reqHeader] ?? '',
+            message: `Required field "${reqHeader}" is empty`,
+          });
         }
       }
 
-      const code = (row.data['code'] ?? '').trim().toUpperCase();
-      if (code && (code.length < 2 || code.length > 32)) {
-        errors.push({ field: 'code', message: 'Code must be between 2 and 32 characters' });
+      const code =
+        entityType === 'BANK_STATEMENT'
+          ? (row.data['Account Name'] ?? '').trim().toUpperCase()
+          : (row.data['code'] ?? '').trim().toUpperCase();
+      if (entityType !== 'BANK_STATEMENT' && code && (code.length < 2 || code.length > 32)) {
+        errors.push({
+          field: 'code',
+          rejectedValue: code,
+          message: 'Code must be between 2 and 32 characters',
+        });
       }
 
       if (code) {
         if (seenCodes.has(code)) {
           isDuplicate = true;
-          errors.push({ field: 'code', message: `Duplicate code "${code}" found within this file` });
+          errors.push({
+            field: entityType === 'BANK_STATEMENT' ? 'Account Name' : 'code',
+            rejectedValue: code,
+            message: `Duplicate ${entityType === 'BANK_STATEMENT' ? 'account' : 'code'} "${code}" found within this file`,
+          });
         } else {
           seenCodes.add(code);
-          const existing =
-            entityType === 'DISTRICTS'
-              ? districtByCode.get(code)
-              : entityType === 'SOCIETIES'
-                ? societyByCode.get(code)
-                : entityType === 'PACS'
-                  ? pacsByCode.get(code)
-                  : deptByCode.get(code);
-          if (existing) {
-            isDuplicate = true;
-            duplicateOfId = existing._id as Types.ObjectId;
-            errors.push({ field: 'code', message: `Code "${code}" already exists in Atlas` });
+          if (entityType !== 'BANK_STATEMENT') {
+            const existing =
+              entityType === 'DISTRICTS'
+                ? districtByCode.get(code)
+                : entityType === 'SOCIETIES'
+                  ? societyByCode.get(code)
+                  : entityType === 'PACS'
+                    ? pacsByCode.get(code)
+                    : deptByCode.get(code);
+            if (existing) {
+              isDuplicate = true;
+              duplicateOfId = existing._id as Types.ObjectId;
+              errors.push({
+                field: 'code',
+                rejectedValue: code,
+                message: `Code "${code}" already exists in Atlas`,
+              });
+            }
+          }
+        }
+      }
+
+      if (entityType === 'BANK_STATEMENT') {
+        for (const numField of ['Opening', 'Debit', 'Credit', 'Closing']) {
+          const rawNum = (row.data[numField] ?? '').replace(/,/g, '').trim();
+          if (rawNum !== '' && !Number.isFinite(Number(rawNum))) {
+            errors.push({
+              field: numField,
+              rejectedValue: row.data[numField] ?? '',
+              message: `Field "${numField}" must be a valid number`,
+            });
           }
         }
       }
@@ -328,7 +410,18 @@ export function createUploadsService(deps: UploadsServiceDeps) {
           if (!dist || dist.status !== 'ACTIVE') {
             errors.push({
               field: 'districtCode',
+              rejectedValue: distCode,
               message: `District "${distCode}" does not exist or is not ACTIVE`,
+            });
+          } else if (
+            uploaderScope.type === 'DISTRICT' &&
+            uploaderScope.districtId &&
+            dist._id.toString() !== uploaderScope.districtId
+          ) {
+            errors.push({
+              field: 'districtCode',
+              rejectedValue: distCode,
+              message: `Row jurisdiction "${distCode}" is outside your authorized District scope`,
             });
           }
         }
@@ -340,18 +433,43 @@ export function createUploadsService(deps: UploadsServiceDeps) {
         if (distCode && (!dist || dist.status !== 'ACTIVE')) {
           errors.push({
             field: 'districtCode',
+            rejectedValue: distCode,
             message: `District "${distCode}" does not exist or is not ACTIVE`,
+          });
+        } else if (
+          dist &&
+          uploaderScope.type === 'DISTRICT' &&
+          uploaderScope.districtId &&
+          dist._id.toString() !== uploaderScope.districtId
+        ) {
+          errors.push({
+            field: 'districtCode',
+            rejectedValue: distCode,
+            message: `Row jurisdiction "${distCode}" is outside your authorized District scope`,
           });
         }
         if (socCode && (!soc || soc.status !== 'ACTIVE')) {
           errors.push({
             field: 'societyCode',
+            rejectedValue: socCode,
             message: `Society "${socCode}" does not exist or is not ACTIVE`,
           });
         } else if (dist && soc && soc.districtId.toString() !== dist._id.toString()) {
           errors.push({
             field: 'societyCode',
+            rejectedValue: socCode,
             message: `Society "${socCode}" does not belong to District "${distCode}"`,
+          });
+        } else if (
+          soc &&
+          uploaderScope.type === 'SOCIETY' &&
+          uploaderScope.societyId &&
+          soc._id.toString() !== uploaderScope.societyId
+        ) {
+          errors.push({
+            field: 'societyCode',
+            rejectedValue: socCode,
+            message: `Row society "${socCode}" is outside your authorized Society scope`,
           });
         }
       } else if (entityType === 'DEPARTMENTS') {
@@ -359,6 +477,7 @@ export function createUploadsService(deps: UploadsServiceDeps) {
         if (level && !(DEPARTMENT_LEVELS as readonly string[]).includes(level)) {
           errors.push({
             field: 'level',
+            rejectedValue: level,
             message: `Invalid department level "${level}". Allowed: ${DEPARTMENT_LEVELS.join(', ')}`,
           });
         }
@@ -382,6 +501,7 @@ export function createUploadsService(deps: UploadsServiceDeps) {
         rawData: row.data,
         validationStatus,
         errors,
+        ignoreReason: null,
         duplicateOfId,
         districtId: scopeIds.districtId,
         societyId: scopeIds.societyId,
@@ -390,8 +510,9 @@ export function createUploadsService(deps: UploadsServiceDeps) {
     }
 
     const totalRows = evaluated.length;
+    const businessRows = validRows + rejectedRows + duplicateRows;
     let status: UploadStatus = 'COMPLETED';
-    if (totalRows === 0) {
+    if (businessRows === 0) {
       status = 'FAILED';
     } else if (validRows === 0 && (rejectedRows > 0 || duplicateRows > 0)) {
       status = 'FAILED';
@@ -400,20 +521,61 @@ export function createUploadsService(deps: UploadsServiceDeps) {
     }
 
     const statusMessage =
-      totalRows === 0
-        ? 'CSV header valid, but no data rows found.'
-        : `Validated ${totalRows} row(s): ${validRows} valid, ${rejectedRows} rejected, ${duplicateRows} duplicate. Dry-run only — no master records modified.`;
+      businessRows === 0
+        ? `${formatLabel} parsed ${totalRows} row(s), but no business records were found.`
+        : `Validated ${totalRows} row(s): ${validRows} valid, ${rejectedRows} rejected, ${duplicateRows} duplicate, ${ignoredRows} ignored. Dry-run staging only — no production records modified.`;
 
     return {
       rows: evaluated,
-      summary: { totalRows, validRows, rejectedRows, duplicateRows, failedRows },
+      summary: { totalRows, validRows, rejectedRows, duplicateRows, ignoredRows, failedRows },
       status,
       statusMessage,
     };
   }
 
+  async function resolveParsedAndEntityType(
+    fileFormat: 'CSV' | 'XLSX',
+    buffer: Buffer,
+    requestedEntityType: UploadEntityType | undefined,
+  ): Promise<{ entityType: UploadEntityType; parsed: ParsedCsvResult }> {
+    let parsed: ParsedCsvResult;
+    if (fileFormat === 'CSV') {
+      parsed = parseCsvBuffer(buffer);
+    } else {
+      // Try banner-skipping / sparse header mode first when BANK_STATEMENT or auto-detecting
+      try {
+        parsed = await parseXlsxBuffer(buffer, {
+          skipTitleBanner: true,
+          allowSparseHeaders: true,
+        });
+      } catch {
+        parsed = await parseXlsxBuffer(buffer);
+      }
+    }
+
+    if (requestedEntityType) {
+      return { entityType: requestedEntityType, parsed };
+    }
+
+    const detection = detectSchemaFromHeaders(parsed.headers);
+    if (detection.status === 'MATCHED' && detection.detectedType) {
+      return { entityType: detection.detectedType, parsed };
+    }
+    if (detection.status === 'AMBIGUOUS') {
+      throw new ValidationError(
+        detection.reason,
+        detection.candidates.map((c) => ({
+          field: 'entityType',
+          message: `Candidate schema: ${c}`,
+          code: c,
+        })),
+      );
+    }
+    throw new ValidationError(detection.reason);
+  }
+
   async function processUploadInternal(
-    entityType: UploadEntityType,
+    requestedEntityType: UploadEntityType | undefined,
     input: { fileName: string; mimeType?: string; contentBase64: string },
     scopeIds: { districtId: Types.ObjectId | null; societyId: Types.ObjectId | null; pacsId: Types.ObjectId | null },
     parentUploadId: Types.ObjectId | null,
@@ -421,6 +583,27 @@ export function createUploadsService(deps: UploadsServiceDeps) {
   ): Promise<UploadBatchDto> {
     const models = requireUploadsModels(getDatabaseConnection);
     const fileInfo = validateAndDecodeUpload(input);
+
+    // Reject PDF from automatic structured data parsing (no verified PDF table parser exists)
+    if (fileInfo.fileFormat === 'PDF' && !requestedEntityType) {
+      throw new ValidationError(
+        'PDF files cannot be parsed as structured spreadsheets. Upload a CSV or XLSX dataset file.',
+      );
+    }
+
+    // Parse & auto-detect schema BEFORE storing to Cloudinary/local so unsupported files never create orphan assets
+    let resolvedEntityType: UploadEntityType = requestedEntityType ?? 'DISTRICTS';
+    let parsedTabular: ParsedCsvResult | null = null;
+    if (fileInfo.fileFormat === 'CSV' || fileInfo.fileFormat === 'XLSX') {
+      const detected = await resolveParsedAndEntityType(
+        fileInfo.fileFormat,
+        fileInfo.buffer,
+        requestedEntityType,
+      );
+      resolvedEntityType = detected.entityType;
+      parsedTabular = detected.parsed;
+    }
+
     const now = new Date();
     const uploadRef = generateUploadRef();
 
@@ -441,13 +624,31 @@ export function createUploadsService(deps: UploadsServiceDeps) {
       validRows: 0,
       rejectedRows: 0,
       duplicateRows: 0,
+      ignoredRows: 0,
       failedRows: 0,
     };
     let evaluatedRows: Array<Omit<UploadRowRecord, '_id' | 'uploadId' | 'createdAt' | 'updatedAt'>> = [];
 
+    const targetLabel =
+      meta.scope.type === 'ALL'
+        ? scopeIds.pacsId
+          ? `PACS:${scopeIds.pacsId.toString().slice(-6)}`
+          : scopeIds.societyId
+            ? `Society:${scopeIds.societyId.toString().slice(-6)}`
+            : scopeIds.districtId
+              ? `District:${scopeIds.districtId.toString().slice(-6)}`
+              : 'All Jurisdictions'
+        : `${meta.scope.type}`;
+
     try {
-      if (fileInfo.fileFormat === 'CSV') {
-        const validation = await validateCsvRowsAgainstMasters(entityType, fileInfo.buffer, scopeIds);
+      if (parsedTabular && (fileInfo.fileFormat === 'CSV' || fileInfo.fileFormat === 'XLSX')) {
+        const validation = await validateTabularRowsAgainstMasters(
+          resolvedEntityType,
+          parsedTabular,
+          fileInfo.fileFormat,
+          scopeIds,
+          meta.scope,
+        );
         status = validation.status;
         statusMessage = validation.statusMessage;
         summary = validation.summary;
@@ -480,7 +681,7 @@ export function createUploadsService(deps: UploadsServiceDeps) {
 
       uploadDoc = await models.DataUpload.create({
         uploadRef,
-        entityType,
+        entityType: resolvedEntityType,
         fileName: fileInfo.safeDisplayName,
         fileFormat: fileInfo.fileFormat,
         attachmentId: attachment._id,
@@ -489,11 +690,14 @@ export function createUploadsService(deps: UploadsServiceDeps) {
         pacsId: scopeIds.pacsId,
         uploadedBy: new Types.ObjectId(meta.actor.userId),
         uploadedByLoginId: meta.actor.loginId,
+        uploadedByRole: meta.actor.roleCode,
+        targetLabel,
         uploadedAt: now,
         status,
         statusMessage,
         summary,
         parentUploadId,
+        version: 1,
         isDeleted: false,
       });
     } catch (dbErr) {
@@ -528,7 +732,8 @@ export function createUploadsService(deps: UploadsServiceDeps) {
       uploadRef,
       uploadDoc._id.toString(),
       {
-        entityType,
+        entityType: resolvedEntityType,
+        uploadedByRole: meta.actor.roleCode,
         fileFormat: fileInfo.fileFormat,
         sizeBytes: fileInfo.sizeBytes,
         sha256: fileInfo.sha256,
@@ -539,7 +744,7 @@ export function createUploadsService(deps: UploadsServiceDeps) {
       scopeStr,
     );
 
-    if (fileInfo.fileFormat === 'CSV') {
+    if (fileInfo.fileFormat === 'CSV' || fileInfo.fileFormat === 'XLSX') {
       await recordAudit(
         meta,
         'UPLOAD_VALIDATED',
@@ -566,24 +771,30 @@ export function createUploadsService(deps: UploadsServiceDeps) {
 
     async createUpload(body: CreateUploadBody, meta: UploadRequestMeta): Promise<UploadBatchDto> {
       try {
-        const effDistrictId =
-          meta.scope.type === 'DISTRICT' && meta.scope.districtId
+        // Strict server-side scope locking: only CENTRAL_ADMIN may specify a target scope;
+        // all other roles are strictly locked to their authenticated account jurisdiction.
+        const isAdmin = meta.actor.roleCode === 'CENTRAL_ADMIN';
+        const effDistrictId = isAdmin
+          ? body.districtId
+            ? new Types.ObjectId(body.districtId)
+            : null
+          : meta.scope.districtId
             ? new Types.ObjectId(meta.scope.districtId)
-            : body.districtId
-              ? new Types.ObjectId(body.districtId)
-              : null;
-        const effSocietyId =
-          meta.scope.type === 'SOCIETY' && meta.scope.societyId
+            : null;
+        const effSocietyId = isAdmin
+          ? body.societyId
+            ? new Types.ObjectId(body.societyId)
+            : null
+          : meta.scope.societyId
             ? new Types.ObjectId(meta.scope.societyId)
-            : body.societyId
-              ? new Types.ObjectId(body.societyId)
-              : null;
-        const effPacsId =
-          meta.scope.type === 'PACS' && meta.scope.pacsId
+            : null;
+        const effPacsId = isAdmin
+          ? body.pacsId
+            ? new Types.ObjectId(body.pacsId)
+            : null
+          : meta.scope.pacsId
             ? new Types.ObjectId(meta.scope.pacsId)
-            : body.pacsId
-              ? new Types.ObjectId(body.pacsId)
-              : null;
+            : null;
 
         return await processUploadInternal(
           body.entityType,
@@ -829,6 +1040,168 @@ export function createUploadsService(deps: UploadsServiceDeps) {
         fileName: att.originalName,
         mimeType: att.mimeType,
         buffer,
+      };
+    },
+
+    async deleteUpload(
+      id: string,
+      ifMatchHeader: string | string[] | undefined,
+      confirmUploadRef: string | undefined,
+      meta: UploadRequestMeta,
+    ): Promise<{
+      deleted: true;
+      permanent: true;
+      id: string;
+      uploadRef: string;
+      deletedRowsCount: number;
+      storageRemoved: boolean;
+      deletedAt: string;
+    }> {
+      if (meta.actor.roleCode !== 'CENTRAL_ADMIN') {
+        throw new ForbiddenError(
+          'Only a Central Administrator may permanently delete upload batches',
+          ErrorCode.FORBIDDEN,
+        );
+      }
+
+      const rawIfMatch = Array.isArray(ifMatchHeader) ? ifMatchHeader[0] : ifMatchHeader;
+      let expectedVersion: number | undefined;
+      if (typeof rawIfMatch === 'string' && rawIfMatch.trim().length > 0) {
+        const match = /^(?:W\/)?"?(?:v)?([1-9]\d*)"?$/i.exec(rawIfMatch.trim());
+        if (!match || !match[1]) {
+          throw new ValidationError('Invalid If-Match header format');
+        }
+        expectedVersion = Number.parseInt(match[1], 10);
+      }
+
+      const models = requireUploadsModels(getDatabaseConnection);
+      const current = await models.DataUpload.findOne({ _id: id })
+        .lean<DataUploadRecord | null>()
+        .exec();
+      if (!current) {
+        throw new NotFoundError('Upload batch not found or already permanently deleted');
+      }
+      assertUploadAccess(current, meta.scope);
+
+      if (current.status === 'VALIDATING') {
+        throw new ConflictError(
+          'Cannot delete an upload batch while validation is actively processing',
+          ErrorCode.CONFLICT_STALE_VERSION,
+        );
+      }
+
+      const currentVersion =
+        typeof current.version === 'number' && current.version >= 1 ? current.version : 1;
+      if (expectedVersion !== undefined && expectedVersion !== currentVersion) {
+        throw new ConflictError(
+          'Upload batch was modified by another administrator; refresh and retry',
+          ErrorCode.CONFLICT_STALE_VERSION,
+        );
+      }
+
+      const cleanConfirm = (confirmUploadRef ?? '').trim();
+      if (!cleanConfirm || cleanConfirm !== current.uploadRef) {
+        throw new ValidationError(
+          `Confirmation reference must exactly match "${current.uploadRef}"`,
+        );
+      }
+
+      const att = await models.Attachment.findById(current.attachmentId)
+        .lean<AttachmentRecord | null>()
+        .exec();
+
+      // Step 1: Delete underlying stored asset FIRST so failed remote deletes never orphan files
+      let storageRemoved = false;
+      const now = new Date();
+      if (att) {
+        const providerToUse =
+          att.storageProvider === 'local' && storageProvider.name !== 'local'
+            ? createLocalStorageProvider(storageDir)
+            : storageProvider;
+        const deleteRef = {
+          storageKey: att.storageKey,
+          cloudinaryPublicId: att.cloudinaryPublicId,
+          resourceType: att.resourceType,
+        };
+        try {
+          if (providerToUse.deletePermanent) {
+            const res = await providerToUse.deletePermanent(deleteRef);
+            storageRemoved = res.removed;
+          } else {
+            await providerToUse.delete(deleteRef);
+            storageRemoved = true;
+          }
+        } catch (storageErr) {
+          await models.Attachment.updateOne(
+            { _id: att._id },
+            { $set: { storageStatus: 'FAILED' } },
+          ).exec();
+          await recordAudit(
+            meta,
+            'UPLOAD_PERMANENT_DELETE_FAILED',
+            current.uploadRef,
+            current._id.toString(),
+            {
+              stage: 'storage_delete',
+              storageProvider: att.storageProvider,
+              reason: 'remote_or_local_storage_delete_failed',
+            },
+            {
+              districtId: current.districtId ? current.districtId.toString() : null,
+              societyId: current.societyId ? current.societyId.toString() : null,
+              pacsId: current.pacsId ? current.pacsId.toString() : null,
+            },
+            'FAILED',
+          );
+          if (storageErr instanceof AppError) throw storageErr;
+          throw new ServiceUnavailableError(
+            'Failed to delete underlying stored file; database metadata preserved for safe retry',
+            ErrorCode.EXTERNAL_API_UNAVAILABLE,
+          );
+        }
+      }
+
+      // Step 2: Permanently remove rows, attachment metadata, and upload record
+      const rowDeleteRes = await models.UploadRow.deleteMany({ uploadId: current._id }).exec();
+      const deletedRowsCount =
+        typeof (rowDeleteRes as { deletedCount?: number })?.deletedCount === 'number'
+          ? (rowDeleteRes as { deletedCount: number }).deletedCount
+          : 0;
+      if (att) {
+        await models.Attachment.deleteOne({ _id: att._id }).exec();
+      }
+      await models.DataUpload.deleteOne({ _id: current._id }).exec();
+
+      // Step 3: Preserve immutable audit log permanently (no file contents or secrets)
+      await recordAudit(
+        meta,
+        'UPLOAD_PERMANENTLY_DELETED',
+        current.uploadRef,
+        current._id.toString(),
+        {
+          uploadRef: current.uploadRef,
+          fileName: current.fileName,
+          entityType: current.entityType,
+          storageProvider: att?.storageProvider ?? null,
+          storageRemoved,
+          deletedRowsCount,
+          deletedAt: now.toISOString(),
+        },
+        {
+          districtId: current.districtId ? current.districtId.toString() : null,
+          societyId: current.societyId ? current.societyId.toString() : null,
+          pacsId: current.pacsId ? current.pacsId.toString() : null,
+        },
+      );
+
+      return {
+        deleted: true,
+        permanent: true,
+        id: current._id.toString(),
+        uploadRef: current.uploadRef,
+        deletedRowsCount,
+        storageRemoved,
+        deletedAt: now.toISOString(),
       };
     },
   };
