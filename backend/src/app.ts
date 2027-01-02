@@ -209,6 +209,7 @@ export function createApp(deps: CreateAppDependencies): Express {
     resolvedAuthModule !== undefined &&
     resolvedRbacModule !== undefined
       ? createUploadsModule({
+          env,
           logger,
           getDatabaseConnection: getDatabaseConnection ?? (() => null),
           authAuditRepository: resolvedAuthModule.authAuditRepository,

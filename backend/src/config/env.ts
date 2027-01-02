@@ -1,12 +1,13 @@
 import { isIP } from 'node:net';
 import { z } from 'zod';
-import type { EnvConfig, JwtAlgorithm } from '../types/env.js';
+import type { EnvConfig, JwtAlgorithm, UploadStorageProvider } from '../types/env.js';
 import { redactSecretsInText } from '../utils/redact.js';
 import { parseTrustProxy } from './security.js';
 
 const NODE_ENV_VALUES = ['development', 'test', 'production'] as const;
 const LOG_LEVEL_VALUES = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'] as const;
 const JWT_ALGORITHM_VALUES = ['RS256', 'EdDSA'] as const;
+const UPLOAD_STORAGE_PROVIDER_VALUES = ['local', 'cloudinary'] as const;
 const AUTH_PEPPER_KEY_PATTERN = /^AUTH_PEPPER_V([1-9]\d*)$/;
 export const MONGO_DB_NAME_PATTERN = /^[a-zA-Z0-9_-]{1,63}$/;
 const LOCAL_OR_LOOPBACK_HOSTS = new Set([
@@ -1142,6 +1143,49 @@ const rawEnvSchema = z
       ctx,
     );
 
+    const rawUploadStorageProvider = emptyToUndefined(raw['UPLOAD_STORAGE_PROVIDER']) ?? 'local';
+    const uploadStorageProviderParsed = z
+      .enum(UPLOAD_STORAGE_PROVIDER_VALUES)
+      .safeParse(rawUploadStorageProvider);
+    if (!uploadStorageProviderParsed.success) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['UPLOAD_STORAGE_PROVIDER'],
+        message: `UPLOAD_STORAGE_PROVIDER must be one of: ${UPLOAD_STORAGE_PROVIDER_VALUES.join(', ')}`,
+      });
+    }
+    const uploadStorageProvider: UploadStorageProvider = uploadStorageProviderParsed.success
+      ? uploadStorageProviderParsed.data
+      : 'local';
+
+    const cloudinaryCloudName = emptyToUndefined(raw['CLOUDINARY_CLOUD_NAME']);
+    const cloudinaryApiKey = emptyToUndefined(raw['CLOUDINARY_API_KEY']);
+    const cloudinaryApiSecret = emptyToUndefined(raw['CLOUDINARY_API_SECRET']);
+
+    if (uploadStorageProvider === 'cloudinary') {
+      if (cloudinaryCloudName === undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['CLOUDINARY_CLOUD_NAME'],
+          message: 'CLOUDINARY_CLOUD_NAME is required when UPLOAD_STORAGE_PROVIDER=cloudinary',
+        });
+      }
+      if (cloudinaryApiKey === undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['CLOUDINARY_API_KEY'],
+          message: 'CLOUDINARY_API_KEY is required when UPLOAD_STORAGE_PROVIDER=cloudinary',
+        });
+      }
+      if (cloudinaryApiSecret === undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['CLOUDINARY_API_SECRET'],
+          message: 'CLOUDINARY_API_SECRET is required when UPLOAD_STORAGE_PROVIDER=cloudinary',
+        });
+      }
+    }
+
     return {
       NODE_ENV: nodeEnv,
       PORT: port,
@@ -1178,6 +1222,10 @@ const rawEnvSchema = z
       COOKIE_SECURE: cookieSecure,
       BANK_DEK_KEY_V1: bankDekKeyV1,
       BANK_HMAC_PEPPER_V1: bankHmacPepperV1,
+      UPLOAD_STORAGE_PROVIDER: uploadStorageProvider,
+      CLOUDINARY_CLOUD_NAME: cloudinaryCloudName,
+      CLOUDINARY_API_KEY: cloudinaryApiKey,
+      CLOUDINARY_API_SECRET: cloudinaryApiSecret,
     };
   });
 

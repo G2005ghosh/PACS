@@ -1,5 +1,4 @@
 import { randomBytes } from 'node:crypto';
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Types } from 'mongoose';
 import type { AppLogger } from '../../../config/logger.js';
@@ -7,7 +6,6 @@ import {
   AppError,
   ErrorCode,
   ForbiddenError,
-  LockedError,
   NotFoundError,
   ServiceUnavailableError,
   ValidationError,
@@ -32,6 +30,11 @@ import {
   sanitizeCsvCell,
   validateAndDecodeUpload,
 } from '../security/fileValidation.js';
+import {
+  createLocalStorageProvider,
+  type StorageProvider,
+  type StoredFileResult,
+} from '../storage/index.js';
 import type {
   CreateUploadBody,
   ListUploadRowsQuery,
@@ -84,6 +87,8 @@ export interface UploadBatchDto {
   fileFormat: 'CSV' | 'XLSX' | 'XLS' | 'PDF';
   sizeBytes: number;
   sha256: string;
+  storageProvider: 'local' | 'cloudinary';
+  storageStatus: 'STORED' | 'FAILED' | 'DELETED';
   scanStatus: 'PENDING' | 'CLEAN' | 'INFECTED';
   districtId: string | null;
   societyId: string | null;
@@ -113,6 +118,7 @@ export interface UploadsServiceDeps {
   authAuditRepository: Pick<AuthAuditRepository, 'append'>;
   logger: AppLogger;
   storageDir?: string;
+  storageProvider?: StorageProvider;
 }
 
 function escapeRegex(raw: string): string {
@@ -169,6 +175,8 @@ function toBatchDto(doc: DataUploadRecord, att: AttachmentRecord | null): Upload
     fileFormat: doc.fileFormat,
     sizeBytes: att?.sizeBytes ?? 0,
     sha256: att?.sha256 ?? '',
+    storageProvider: att?.storageProvider ?? 'local',
+    storageStatus: att?.storageStatus ?? 'STORED',
     scanStatus: att?.scanStatus ?? 'PENDING',
     districtId: doc.districtId ? doc.districtId.toString() : null,
     societyId: doc.societyId ? doc.societyId.toString() : null,
@@ -202,17 +210,8 @@ export function createUploadsService(deps: UploadsServiceDeps) {
     authAuditRepository,
     logger,
     storageDir = process.env['UPLOAD_STORAGE_DIR'] || path.resolve(process.cwd(), '.uploads'),
+    storageProvider = createLocalStorageProvider(storageDir),
   } = deps;
-
-  async function saveToPrivateStorage(storageKey: string, buffer: Buffer): Promise<void> {
-    const resolvedRoot = path.resolve(storageDir);
-    const targetPath = path.resolve(resolvedRoot, path.basename(storageKey));
-    if (!targetPath.startsWith(resolvedRoot + path.sep)) {
-      throw new ValidationError('Invalid storage path rejected');
-    }
-    await fs.mkdir(resolvedRoot, { recursive: true, mode: 0o700 });
-    await fs.writeFile(targetPath, buffer, { mode: 0o600 });
-  }
 
   async function recordAudit(
     meta: UploadRequestMeta,
@@ -425,26 +424,15 @@ export function createUploadsService(deps: UploadsServiceDeps) {
     const now = new Date();
     const uploadRef = generateUploadRef();
 
-    await saveToPrivateStorage(fileInfo.storageKey, fileInfo.buffer);
-
-    const attachment = await models.Attachment.create({
+    const stored: StoredFileResult = await storageProvider.store({
       storageKey: fileInfo.storageKey,
-      originalName: fileInfo.safeDisplayName,
       extension: fileInfo.extension,
       mimeType: fileInfo.canonicalMimeType,
-      sizeBytes: fileInfo.sizeBytes,
-      sha256: fileInfo.sha256,
-      module: 'uploads',
-      recordId: null,
-      districtId: scopeIds.districtId,
-      societyId: scopeIds.societyId,
-      pacsId: scopeIds.pacsId,
-      uploadedBy: new Types.ObjectId(meta.actor.userId),
-      uploadedAt: now,
-      scanStatus: 'PENDING',
-      isDeleted: false,
+      buffer: fileInfo.buffer,
     });
 
+    let attachment: AttachmentRecord;
+    let uploadDoc: DataUploadRecord;
     let status: UploadStatus = 'QUEUED';
     let statusMessage: string | null =
       'File passed extension, magic-byte, and safety checks. Queued for Excel parser / malware scan (PENDING).';
@@ -457,32 +445,68 @@ export function createUploadsService(deps: UploadsServiceDeps) {
     };
     let evaluatedRows: Array<Omit<UploadRowRecord, '_id' | 'uploadId' | 'createdAt' | 'updatedAt'>> = [];
 
-    if (fileInfo.fileFormat === 'CSV') {
-      const validation = await validateCsvRowsAgainstMasters(entityType, fileInfo.buffer, scopeIds);
-      status = validation.status;
-      statusMessage = validation.statusMessage;
-      summary = validation.summary;
-      evaluatedRows = validation.rows;
-    }
+    try {
+      if (fileInfo.fileFormat === 'CSV') {
+        const validation = await validateCsvRowsAgainstMasters(entityType, fileInfo.buffer, scopeIds);
+        status = validation.status;
+        statusMessage = validation.statusMessage;
+        summary = validation.summary;
+        evaluatedRows = validation.rows;
+      }
 
-    const uploadDoc = await models.DataUpload.create({
-      uploadRef,
-      entityType,
-      fileName: fileInfo.safeDisplayName,
-      fileFormat: fileInfo.fileFormat,
-      attachmentId: attachment._id,
-      districtId: scopeIds.districtId,
-      societyId: scopeIds.societyId,
-      pacsId: scopeIds.pacsId,
-      uploadedBy: new Types.ObjectId(meta.actor.userId),
-      uploadedByLoginId: meta.actor.loginId,
-      uploadedAt: now,
-      status,
-      statusMessage,
-      summary,
-      parentUploadId,
-      isDeleted: false,
-    });
+      attachment = await models.Attachment.create({
+        storageProvider: stored.storageProvider,
+        storageStatus: 'STORED',
+        storageKey: stored.storageKey,
+        cloudinaryAssetId: stored.cloudinaryAssetId,
+        cloudinaryPublicId: stored.cloudinaryPublicId,
+        resourceType: stored.resourceType,
+        format: stored.format,
+        originalName: fileInfo.safeDisplayName,
+        extension: fileInfo.extension,
+        mimeType: fileInfo.canonicalMimeType,
+        sizeBytes: fileInfo.sizeBytes,
+        sha256: fileInfo.sha256,
+        module: 'uploads',
+        recordId: null,
+        districtId: scopeIds.districtId,
+        societyId: scopeIds.societyId,
+        pacsId: scopeIds.pacsId,
+        uploadedBy: new Types.ObjectId(meta.actor.userId),
+        uploadedAt: now,
+        scanStatus: 'PENDING',
+        isDeleted: false,
+      });
+
+      uploadDoc = await models.DataUpload.create({
+        uploadRef,
+        entityType,
+        fileName: fileInfo.safeDisplayName,
+        fileFormat: fileInfo.fileFormat,
+        attachmentId: attachment._id,
+        districtId: scopeIds.districtId,
+        societyId: scopeIds.societyId,
+        pacsId: scopeIds.pacsId,
+        uploadedBy: new Types.ObjectId(meta.actor.userId),
+        uploadedByLoginId: meta.actor.loginId,
+        uploadedAt: now,
+        status,
+        statusMessage,
+        summary,
+        parentUploadId,
+        isDeleted: false,
+      });
+    } catch (dbErr) {
+      // Prevent orphaned stored files (especially remote Cloudinary assets) when validation or DB persistence fails
+      await storageProvider
+        .delete({
+          storageKey: stored.storageKey,
+          cloudinaryPublicId: stored.cloudinaryPublicId,
+          resourceType: stored.resourceType,
+        })
+        .catch(() => undefined);
+      throw dbErr;
+    }
 
     await models.Attachment.updateOne({ _id: attachment._id }, { $set: { recordId: uploadDoc._id } }).exec();
 
@@ -745,11 +769,10 @@ export function createUploadsService(deps: UploadsServiceDeps) {
       };
     },
 
-    async downloadUpload(id: string, meta: UploadRequestMeta): Promise<{
-      fileName: string;
-      mimeType: string;
-      buffer: Buffer;
-    }> {
+    async downloadUpload(id: string, meta: UploadRequestMeta): Promise<
+      | { mode: 'buffer'; fileName: string; mimeType: string; buffer: Buffer }
+      | { mode: 'signed_url'; fileName: string; downloadUrl: string; expiresInSeconds: number }
+    > {
       const models = requireUploadsModels(getDatabaseConnection);
       const doc = await models.DataUpload.findOne({ _id: id, isDeleted: false }).lean<DataUploadRecord | null>().exec();
       if (!doc) throw new NotFoundError('Upload batch not found');
@@ -769,19 +792,40 @@ export function createUploadsService(deps: UploadsServiceDeps) {
           undefined,
           'DENIED',
         );
-        throw new LockedError(
+        throw new AppError(
+          ErrorCode.LOCKED_SCAN_PENDING,
+          423,
           `File download blocked: malware scan status is ${att.scanStatus} (must be CLEAN)`,
-          ErrorCode.RESOURCE_LOCKED,
         );
       }
 
-      const resolvedRoot = path.resolve(storageDir);
-      const filePath = path.resolve(resolvedRoot, path.basename(att.storageKey));
-      if (!filePath.startsWith(resolvedRoot + path.sep)) {
-        throw new ValidationError('Invalid attachment storage path');
+      if (att.storageProvider === 'cloudinary' && storageProvider.getSignedDownloadUrl) {
+        const signed = await storageProvider.getSignedDownloadUrl({
+          storageKey: att.storageKey,
+          cloudinaryPublicId: att.cloudinaryPublicId,
+          resourceType: att.resourceType,
+        });
+        return {
+          mode: 'signed_url',
+          fileName: att.originalName,
+          downloadUrl: signed.url,
+          expiresInSeconds: signed.expiresInSeconds,
+        };
       }
-      const buffer = await fs.readFile(filePath);
+
+      if (!storageProvider.readBuffer) {
+        throw new ServiceUnavailableError(
+          'Storage provider does not support direct file reads for this asset',
+          ErrorCode.SERVICE_UNAVAILABLE,
+        );
+      }
+      const buffer = await storageProvider.readBuffer({
+        storageKey: att.storageKey,
+        cloudinaryPublicId: att.cloudinaryPublicId,
+        resourceType: att.resourceType,
+      });
       return {
+        mode: 'buffer',
         fileName: att.originalName,
         mimeType: att.mimeType,
         buffer,

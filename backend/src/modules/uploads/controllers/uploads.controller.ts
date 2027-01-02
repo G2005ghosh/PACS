@@ -98,6 +98,21 @@ export function createUploadsController(service: UploadsService): UploadsControl
     async downloadUpload(req, res) {
       const meta = getMeta(req);
       const file = await service.downloadUpload(String(req.params['id']), meta);
+      if (file.mode === 'signed_url') {
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Pragma', 'no-cache');
+        sendSuccess(
+          res,
+          200,
+          {
+            fileName: file.fileName,
+            downloadUrl: file.downloadUrl,
+            expiresInSeconds: file.expiresInSeconds,
+          },
+          meta.requestId,
+        );
+        return;
+      }
       res.setHeader('Content-Type', file.mimeType);
       res.setHeader('Content-Disposition', `attachment; filename="${file.fileName.replace(/"/g, '')}"`);
       res.setHeader('X-Content-Type-Options', 'nosniff');

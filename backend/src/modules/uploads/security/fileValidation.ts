@@ -10,7 +10,20 @@ export const MAX_ZIP_RATIO = 100; // ZIP-bomb protection cap
 export const ALLOWED_EXTENSIONS = ['.csv', '.xlsx', '.xls', '.pdf'] as const;
 export type AllowedExtension = (typeof ALLOWED_EXTENSIONS)[number];
 
-const FORBIDDEN_FILENAME_CHARS = /[\0-\x1f\x7f<>:"|?*]/;
+const FORBIDDEN_FILENAME_PUNCT = /[<>:"|?*]/;
+
+function hasForbiddenFilenameChars(value: string): boolean {
+  if (FORBIDDEN_FILENAME_PUNCT.test(value)) {
+    return true;
+  }
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
 const ZIP_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
 const OLE2_MAGIC = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
 const PDF_MAGIC = Buffer.from('%PDF-', 'ascii');
@@ -40,7 +53,7 @@ export function sanitizeOriginalFileName(rawName: string): string {
     trimmed.includes('..') ||
     trimmed.includes('/') ||
     trimmed.includes('\\') ||
-    FORBIDDEN_FILENAME_CHARS.test(trimmed)
+    hasForbiddenFilenameChars(trimmed)
   ) {
     throw new ValidationError('Unsafe characters or path traversal detected in file name');
   }

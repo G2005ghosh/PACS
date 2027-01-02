@@ -4,6 +4,8 @@ export type LogLevel = 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' |
 
 export type JwtAlgorithm = 'RS256' | 'EdDSA';
 
+export type UploadStorageProvider = 'local' | 'cloudinary';
+
 export interface EnvConfig {
   NODE_ENV: NodeEnv;
   PORT: number;
@@ -40,4 +42,8 @@ export interface EnvConfig {
   COOKIE_SECURE: boolean;
   BANK_DEK_KEY_V1: string | undefined;
   BANK_HMAC_PEPPER_V1: string | undefined;
+  UPLOAD_STORAGE_PROVIDER: UploadStorageProvider;
+  CLOUDINARY_CLOUD_NAME: string | undefined;
+  CLOUDINARY_API_KEY: string | undefined;
+  CLOUDINARY_API_SECRET: string | undefined;
 }

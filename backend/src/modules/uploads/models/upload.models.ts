@@ -24,9 +24,21 @@ export type RowValidationStatus = (typeof ROW_VALIDATION_STATUSES)[number];
 export const SCAN_STATUSES = ['PENDING', 'CLEAN', 'INFECTED'] as const;
 export type ScanStatus = (typeof SCAN_STATUSES)[number];
 
+export const STORAGE_PROVIDERS = ['local', 'cloudinary'] as const;
+export type StorageProviderType = (typeof STORAGE_PROVIDERS)[number];
+
+export const STORAGE_STATUSES = ['STORED', 'FAILED', 'DELETED'] as const;
+export type StorageStatus = (typeof STORAGE_STATUSES)[number];
+
 export interface AttachmentRecord {
   _id: Types.ObjectId;
+  storageProvider: StorageProviderType;
+  storageStatus: StorageStatus;
   storageKey: string;
+  cloudinaryAssetId: string | null;
+  cloudinaryPublicId: string | null;
+  resourceType: string | null;
+  format: string | null;
   originalName: string;
   extension: string;
   mimeType: string;
@@ -98,7 +110,13 @@ export interface UploadRowRecord {
 
 export const AttachmentSchema = new Schema<AttachmentRecord>(
   {
+    storageProvider: { type: String, enum: STORAGE_PROVIDERS, required: true, default: 'local' },
+    storageStatus: { type: String, enum: STORAGE_STATUSES, required: true, default: 'STORED' },
     storageKey: { type: String, required: true, trim: true },
+    cloudinaryAssetId: { type: String, default: null, trim: true },
+    cloudinaryPublicId: { type: String, default: null, trim: true },
+    resourceType: { type: String, default: null, trim: true },
+    format: { type: String, default: null, trim: true },
     originalName: { type: String, required: true, trim: true, maxlength: 255 },
     extension: { type: String, required: true, trim: true, lowercase: true, maxlength: 16 },
     mimeType: { type: String, required: true, trim: true, maxlength: 120 },
@@ -176,7 +194,7 @@ export const UploadRowSchema = new Schema<UploadRowRecord>(
     societyId: { type: Schema.Types.ObjectId, default: null },
     pacsId: { type: Schema.Types.ObjectId, default: null },
   },
-  { collection: 'upload_rows', timestamps: true },
+  { collection: 'upload_rows', timestamps: true, suppressReservedKeysWarning: true },
 );
 UploadRowSchema.index({ uploadId: 1, validationStatus: 1, rowNumber: 1 });
 

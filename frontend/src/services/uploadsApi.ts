@@ -1,0 +1,191 @@
+import { apiRequest, getAccessToken, type ApiPaginationMeta } from './apiClient.ts';
+
+export type UploadEntityType = 'DISTRICTS' | 'SOCIETIES' | 'PACS' | 'DEPARTMENTS';
+export type UploadStatus = 'QUEUED' | 'VALIDATING' | 'COMPLETED' | 'PARTIAL' | 'FAILED';
+export type RowValidationStatus = 'VALID' | 'REJECTED' | 'DUPLICATE' | 'FAILED' | 'CORRECTED';
+
+export interface UploadSummaryDto {
+  totalRows: number;
+  validRows: number;
+  rejectedRows: number;
+  duplicateRows: number;
+  failedRows: number;
+}
+
+export interface UploadBatchDto {
+  id: string;
+  uploadRef: string;
+  entityType: UploadEntityType;
+  fileName: string;
+  fileFormat: 'CSV' | 'XLSX' | 'XLS' | 'PDF';
+  sizeBytes: number;
+  sha256: string;
+  scanStatus: 'PENDING' | 'CLEAN' | 'INFECTED';
+  districtId: string | null;
+  societyId: string | null;
+  pacsId: string | null;
+  uploadedBy: string;
+  uploadedByLoginId: string;
+  uploadedAt: string;
+  status: UploadStatus;
+  statusMessage: string | null;
+  summary: UploadSummaryDto;
+  parentUploadId: string | null;
+}
+
+export interface UploadRowDto {
+  id: string;
+  uploadId: string;
+  rowNumber: number;
+  keyIdentifier: string | null;
+  rawData: Record<string, string>;
+  validationStatus: RowValidationStatus;
+  errors: Array<{ field: string; message: string }>;
+  duplicateOfId: string | null;
+}
+
+function buildQuery(params: Record<string, string | number | undefined>): string {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== '') qs.set(k, String(v));
+  }
+  const s = qs.toString();
+  return s ? `?${s}` : '';
+}
+
+export async function fileToBase64(file: File): Promise<string> {
+  const buffer = await file.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+async function downloadAuthenticatedCsv(path: string, fallbackName: string): Promise<void> {
+  const token = getAccessToken();
+  const res = await fetch(`/api/v1${path}`, {
+    method: 'GET',
+    credentials: 'include',
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) {
+    throw new Error(`Download failed with HTTP ${res.status}`);
+  }
+  const blob = await res.blob();
+  const cd = res.headers.get('content-disposition') ?? '';
+  const match = /filename="([^"]+)"/i.exec(cd);
+  const fileName = match?.[1] ?? fallbackName;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export const uploadsApi = {
+  async listUploads(params: {
+    page?: number;
+    limit?: number;
+    entityType?: UploadEntityType;
+    status?: UploadStatus;
+    search?: string;
+  } = {}): Promise<{ uploads: UploadBatchDto[]; meta: ApiPaginationMeta }> {
+    const res = await apiRequest<{ uploads: UploadBatchDto[] }>(
+      `/uploads${buildQuery({
+        page: params.page,
+        limit: params.limit,
+        entityType: params.entityType,
+        status: params.status,
+        search: params.search?.trim() || undefined,
+      })}`,
+      { method: 'GET', requiresAuth: true },
+    );
+    const list = res.data?.uploads ?? [];
+    return {
+      uploads: list,
+      meta: res.meta ?? {
+        page: params.page ?? 1,
+        limit: params.limit ?? 10,
+        total: list.length,
+        totalPages: 1,
+      },
+    };
+  },
+
+  async createUpload(payload: {
+    entityType: UploadEntityType;
+    fileName: string;
+    mimeType?: string;
+    contentBase64: string;
+  }): Promise<UploadBatchDto> {
+    const res = await apiRequest<{ upload: UploadBatchDto }>('/uploads', {
+      method: 'POST',
+      body: payload,
+      requiresAuth: true,
+    });
+    if (!res.data?.upload) throw new Error('Malformed upload response.');
+    return res.data.upload;
+  },
+
+  async reupload(
+    parentUploadId: string,
+    payload: { fileName: string; mimeType?: string; contentBase64: string },
+  ): Promise<UploadBatchDto> {
+    const res = await apiRequest<{ upload: UploadBatchDto }>(
+      `/uploads/${encodeURIComponent(parentUploadId)}/reupload`,
+      { method: 'POST', body: payload, requiresAuth: true },
+    );
+    if (!res.data?.upload) throw new Error('Malformed re-upload response.');
+    return res.data.upload;
+  },
+
+  async listRows(
+    uploadId: string,
+    params: {
+      page?: number;
+      limit?: number;
+      validationStatus?: RowValidationStatus;
+      search?: string;
+    } = {},
+  ): Promise<{ rows: UploadRowDto[]; meta: ApiPaginationMeta }> {
+    const res = await apiRequest<{ rows: UploadRowDto[] }>(
+      `/uploads/${encodeURIComponent(uploadId)}/rows${buildQuery({
+        page: params.page,
+        limit: params.limit,
+        validationStatus: params.validationStatus,
+        search: params.search?.trim() || undefined,
+      })}`,
+      { method: 'GET', requiresAuth: true },
+    );
+    const list = res.data?.rows ?? [];
+    return {
+      rows: list,
+      meta: res.meta ?? {
+        page: params.page ?? 1,
+        limit: params.limit ?? 20,
+        total: list.length,
+        totalPages: 1,
+      },
+    };
+  },
+
+  async downloadTemplate(entityType: UploadEntityType): Promise<void> {
+    await downloadAuthenticatedCsv(
+      `/uploads/templates/${encodeURIComponent(entityType)}`,
+      `${entityType.toLowerCase()}_template.csv`,
+    );
+  },
+
+  async exportRejectedRows(uploadId: string, uploadRef: string): Promise<void> {
+    await downloadAuthenticatedCsv(
+      `/uploads/${encodeURIComponent(uploadId)}/rows/export`,
+      `${uploadRef}_rejected_rows.csv`,
+    );
+  },
+};

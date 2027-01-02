@@ -344,16 +344,32 @@ export async function apiRequest<T>(
 
   if (!res.ok || envelope?.success === false) {
     const status = res.status;
-    const code = envelope?.error?.code ?? (status === 401 ? 'AUTH_SESSION_EXPIRED' : 'REQUEST_FAILED');
+    const code =
+      envelope?.error?.code ??
+      (status === 401
+        ? 'AUTH_SESSION_EXPIRED'
+        : status === 502 || status === 504
+          ? 'BACKEND_UNREACHABLE'
+          : status === 404
+            ? 'NOT_FOUND'
+            : status >= 500
+              ? 'SERVER_ERROR'
+              : 'REQUEST_FAILED');
     const message =
       envelope?.error?.message ??
-      (status === 503
-        ? 'Service is temporarily unavailable. Please try again later.'
-        : status === 423
-          ? 'Too many failed attempts. Please try again later.'
-          : status === 403
-            ? 'You do not have permission to perform this action.'
-            : 'Request failed. Please try again.');
+      (status === 502 || status === 504
+        ? 'Backend server is unreachable or restarting. Verify port 4000 is running and try again.'
+        : status === 503
+          ? 'Service is temporarily unavailable. Please try again later.'
+          : status === 500
+            ? 'Backend server encountered an internal error. Check server logs and try again.'
+            : status === 423
+              ? 'Resource is locked or too many failed attempts occurred. Please try again later.'
+              : status === 404
+                ? 'Requested API endpoint was not found.'
+                : status === 403
+                  ? 'You do not have permission to perform this action.'
+                  : 'Request failed. Please try again.');
     throw new ApiClientError(status, code, message, envelope?.requestId, envelope?.error?.details);
   }
 
