@@ -18,6 +18,12 @@ import { useApp } from '../../AppContext';
 import { formatScopeBadge } from '../../constants/roles';
 import { ApiClientError } from '../../services/apiClient';
 import {
+  mastersApi,
+  type DistrictDto,
+  type PacsDto,
+  type SocietyDto,
+} from '../../services/mastersApi';
+import {
   fileToBase64,
   uploadsApi,
   type RowValidationStatus,
@@ -69,6 +75,16 @@ export const UploadsPage: React.FC = () => {
   const [fileError, setFileError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  // Central Admin-only dependent target jurisdiction selector (District -> Society -> PACS)
+  const [districts, setDistricts] = useState<DistrictDto[]>([]);
+  const [societies, setSocieties] = useState<SocietyDto[]>([]);
+  const [pacsList, setPacsList] = useState<PacsDto[]>([]);
+  const [mastersLoading, setMastersLoading] = useState(false);
+  const [mastersError, setMastersError] = useState<string | null>(null);
+  const [targetDistrictId, setTargetDistrictId] = useState('');
+  const [targetSocietyId, setTargetSocietyId] = useState('');
+  const [targetPacsId, setTargetPacsId] = useState('');
 
   const [uploads, setUploads] = useState<UploadBatchDto[]>([]);
   const [totalUploads, setTotalUploads] = useState(0);
@@ -199,6 +215,84 @@ export const UploadsPage: React.FC = () => {
     void loadRows();
   }, [loadRows]);
 
+  useEffect(() => {
+    if (!isCentralAdmin) {
+      setDistricts([]);
+      setSocieties([]);
+      setPacsList([]);
+      setTargetDistrictId('');
+      setTargetSocietyId('');
+      setTargetPacsId('');
+      return;
+    }
+    let cancelled = false;
+    setMastersLoading(true);
+    setMastersError(null);
+    mastersApi
+      .listDistricts({ status: 'ACTIVE', limit: 100 })
+      .then((res) => {
+        if (!cancelled) setDistricts(res.districts);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setDistricts([]);
+          setMastersError(
+            err instanceof ApiClientError
+              ? err.message
+              : 'Unable to load active Districts from MongoDB Atlas.',
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setMastersLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isCentralAdmin]);
+
+  useEffect(() => {
+    if (!isCentralAdmin || !targetDistrictId) {
+      setSocieties([]);
+      setTargetSocietyId('');
+      setPacsList([]);
+      setTargetPacsId('');
+      return;
+    }
+    let cancelled = false;
+    mastersApi
+      .listSocieties({ status: 'ACTIVE', districtId: targetDistrictId, limit: 100 })
+      .then((res) => {
+        if (!cancelled) setSocieties(res.societies);
+      })
+      .catch(() => {
+        if (!cancelled) setSocieties([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isCentralAdmin, targetDistrictId]);
+
+  useEffect(() => {
+    if (!isCentralAdmin || !targetSocietyId) {
+      setPacsList([]);
+      setTargetPacsId('');
+      return;
+    }
+    let cancelled = false;
+    mastersApi
+      .listPacs({ status: 'ACTIVE', societyId: targetSocietyId, limit: 100 })
+      .then((res) => {
+        if (!cancelled) setPacsList(res.pacs);
+      })
+      .catch(() => {
+        if (!cancelled) setPacsList([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isCentralAdmin, targetSocietyId]);
+
   const validateFileClient = (file: File | null): string | null => {
     if (!file) return null;
     const lower = file.name.toLowerCase();
@@ -236,10 +330,16 @@ export const UploadsPage: React.FC = () => {
         fileName: selectedFile.name,
         mimeType: selectedFile.type || undefined,
         contentBase64,
+        ...(isCentralAdmin && targetDistrictId ? { districtId: targetDistrictId } : {}),
+        ...(isCentralAdmin && targetSocietyId ? { societyId: targetSocietyId } : {}),
+        ...(isCentralAdmin && targetPacsId ? { pacsId: targetPacsId } : {}),
       });
       setSelectedFile(null);
       setAmbiguousCandidates([]);
       setConfirmedEntityType('');
+      setTargetDistrictId('');
+      setTargetSocietyId('');
+      setTargetPacsId('');
       if (fileInputRef.current) fileInputRef.current.value = '';
       setActiveBatch(batch);
       setRowTab('ALL');
@@ -397,6 +497,114 @@ export const UploadsPage: React.FC = () => {
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {isCentralAdmin && (
+              <div
+                style={{
+                  padding: '12px 14px',
+                  borderRadius: 8,
+                  border: '1px solid var(--border)',
+                  background: 'var(--surface-alt)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontSize: 12.5, fontWeight: 600 }}>
+                    Target Jurisdiction (Optional — Central Admin only)
+                  </span>
+                  <Badge variant="info">
+                    {targetPacsId
+                      ? 'PACS TARGET'
+                      : targetSocietyId
+                        ? 'SOCIETY TARGET'
+                        : targetDistrictId
+                          ? 'DISTRICT TARGET'
+                          : 'ALL JURISDICTIONS'}
+                  </Badge>
+                </div>
+                {mastersError && <Notice variant="warning">{mastersError}</Notice>}
+                {!mastersLoading && districts.length === 0 && !mastersError ? (
+                  <div style={{ fontSize: 12, color: 'var(--text-soft)' }}>
+                    No active Districts found in MongoDB Atlas. Upload will target <strong>All Jurisdictions</strong> until master records are created in Settings → Master Registries.
+                  </div>
+                ) : (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                      <span style={{ fontWeight: 600 }}>District</span>
+                      <select
+                        className="select"
+                        aria-label="Target District"
+                        value={targetDistrictId}
+                        onChange={(e) => {
+                          setTargetDistrictId(e.target.value);
+                          setTargetSocietyId('');
+                          setTargetPacsId('');
+                        }}
+                        disabled={submitting || mastersLoading}
+                      >
+                        <option value="">All Jurisdictions</option>
+                        {districts.map((d) => (
+                          <option key={d.id} value={d.id}>
+                            {d.code} — {d.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                      <span style={{ fontWeight: 600 }}>Society</span>
+                      <select
+                        className="select"
+                        aria-label="Target Society"
+                        value={targetSocietyId}
+                        onChange={(e) => {
+                          setTargetSocietyId(e.target.value);
+                          setTargetPacsId('');
+                        }}
+                        disabled={submitting || !targetDistrictId || societies.length === 0}
+                      >
+                        <option value="">
+                          {!targetDistrictId
+                            ? 'Select District first'
+                            : societies.length === 0
+                              ? 'No active Societies'
+                              : 'All Societies in District'}
+                        </option>
+                        {societies.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.code} — {s.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                      <span style={{ fontWeight: 600 }}>PACS</span>
+                      <select
+                        className="select"
+                        aria-label="Target PACS"
+                        value={targetPacsId}
+                        onChange={(e) => setTargetPacsId(e.target.value)}
+                        disabled={submitting || !targetSocietyId || pacsList.length === 0}
+                      >
+                        <option value="">
+                          {!targetSocietyId
+                            ? 'Select Society first'
+                            : pacsList.length === 0
+                              ? 'No active PACS'
+                              : 'All PACS in Society'}
+                        </option>
+                        {pacsList.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.code} — {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                )}
+              </div>
+            )}
+
             {ambiguousCandidates.length > 0 && (
               <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }}>
                 <span style={{ fontWeight: 600 }}>Ambiguous schema — confirm data type</span>

@@ -37,6 +37,59 @@ export type StorageProviderType = (typeof STORAGE_PROVIDERS)[number];
 export const STORAGE_STATUSES = ['STORED', 'FAILED', 'DELETED'] as const;
 export type StorageStatus = (typeof STORAGE_STATUSES)[number];
 
+export const IMPORT_STATUSES = [
+  'NOT_STARTED',
+  'PREVIEWED',
+  'APPROVED',
+  'REJECTED',
+  'IMPORTING',
+  'IMPORTED',
+  'PARTIAL',
+  'FAILED',
+] as const;
+export type ImportStatus = (typeof IMPORT_STATUSES)[number];
+
+export const ROW_IMPORT_OUTCOMES = [
+  'PENDING',
+  'ELIGIBLE',
+  'EXISTS',
+  'CONFLICT',
+  'PREFLIGHT_REJECTED',
+  'EXCLUDED',
+  'IMPORTED',
+  'FAILED',
+] as const;
+export type RowImportOutcome = (typeof ROW_IMPORT_OUTCOMES)[number];
+
+export interface ImportPreviewSummary {
+  eligibleCount: number;
+  existingCount: number;
+  conflictCount: number;
+  preflightRejectedCount: number;
+  ignoredExcludedCount: number;
+  rejectedExcludedCount: number;
+  blockedReasons: string[];
+}
+
+export interface ImportApprovalMetadata {
+  decision: 'APPROVED' | 'REJECTED';
+  decidedBy: Types.ObjectId;
+  decidedByLoginId: string;
+  decidedByRole: string;
+  decidedAt: Date;
+  confirmUploadRef: string;
+  reason: string | null;
+  approvedEligibleCount: number;
+}
+
+export interface ImportExecutionSummary {
+  attemptedCount: number;
+  importedCount: number;
+  skippedExistingCount: number;
+  conflictCount: number;
+  failedCount: number;
+}
+
 export interface AttachmentRecord {
   _id: Types.ObjectId;
   storageProvider: StorageProviderType;
@@ -93,6 +146,16 @@ export interface DataUploadRecord {
   summary: DataUploadSummary;
   parentUploadId: Types.ObjectId | null;
   version: number;
+  importStatus?: ImportStatus;
+  importTargetCollection?: string | null;
+  importPreviewedAt?: Date | null;
+  importPreviewedBy?: Types.ObjectId | null;
+  importPreviewSummary?: ImportPreviewSummary | null;
+  importApproval?: ImportApprovalMetadata | null;
+  importStartedAt?: Date | null;
+  importCompletedAt?: Date | null;
+  importSummary?: ImportExecutionSummary | null;
+  importIdempotencyKey?: string | null;
   isDeleted: boolean;
   deletedAt: Date | null;
   deletedBy: Types.ObjectId | null;
@@ -119,6 +182,10 @@ export interface UploadRowRecord {
   districtId: Types.ObjectId | null;
   societyId: Types.ObjectId | null;
   pacsId: Types.ObjectId | null;
+  importOutcome?: RowImportOutcome;
+  importTargetId?: Types.ObjectId | null;
+  importReason?: string | null;
+  importedAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -184,6 +251,16 @@ export const DataUploadSchema = new Schema<DataUploadRecord>(
     summary: { type: DataUploadSummarySchema, required: true },
     parentUploadId: { type: Schema.Types.ObjectId, default: null },
     version: { type: Number, default: 1, min: 1 },
+    importStatus: { type: String, enum: IMPORT_STATUSES, default: 'NOT_STARTED' },
+    importTargetCollection: { type: String, default: null, trim: true, maxlength: 64 },
+    importPreviewedAt: { type: Date, default: null },
+    importPreviewedBy: { type: Schema.Types.ObjectId, default: null },
+    importPreviewSummary: { type: Schema.Types.Mixed, default: null },
+    importApproval: { type: Schema.Types.Mixed, default: null },
+    importStartedAt: { type: Date, default: null },
+    importCompletedAt: { type: Date, default: null },
+    importSummary: { type: Schema.Types.Mixed, default: null },
+    importIdempotencyKey: { type: String, default: null, trim: true, maxlength: 128 },
     isDeleted: { type: Boolean, default: false },
     deletedAt: { type: Date, default: null },
     deletedBy: { type: Schema.Types.ObjectId, default: null },
@@ -216,6 +293,10 @@ export const UploadRowSchema = new Schema<UploadRowRecord>(
     districtId: { type: Schema.Types.ObjectId, default: null },
     societyId: { type: Schema.Types.ObjectId, default: null },
     pacsId: { type: Schema.Types.ObjectId, default: null },
+    importOutcome: { type: String, enum: ROW_IMPORT_OUTCOMES, default: 'PENDING' },
+    importTargetId: { type: Schema.Types.ObjectId, default: null },
+    importReason: { type: String, default: null, trim: true, maxlength: 300 },
+    importedAt: { type: Date, default: null },
   },
   { collection: 'upload_rows', timestamps: true, suppressReservedKeysWarning: true },
 );

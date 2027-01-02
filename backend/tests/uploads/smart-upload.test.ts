@@ -248,4 +248,114 @@ describe('Smart schema auto-detection & row classification', () => {
       ),
     ).rejects.toBeInstanceOf(ValidationError);
   });
+
+  it('validates Central Admin target District -> Society -> PACS hierarchy and records readable targetLabel', async () => {
+    const socA = new Types.ObjectId();
+    const socB = new Types.ObjectId();
+    const pacsA = new Types.ObjectId();
+    const attId = new Types.ObjectId();
+    const uplId = new Types.ObjectId();
+
+    const distDocs = [
+      { _id: DIST_A, code: 'DA', name: 'District Alpha', status: 'ACTIVE' },
+      { _id: DIST_B, code: 'DB', name: 'District Beta', status: 'ACTIVE' },
+    ];
+    const socDocs = [
+      { _id: socA, code: 'SOCA', name: 'Society Alpha', districtId: DIST_A, status: 'ACTIVE' },
+      { _id: socB, code: 'SOCB', name: 'Society Beta', districtId: DIST_B, status: 'ACTIVE' },
+    ];
+    const pacsDocs = [
+      { _id: pacsA, code: 'PACSA', name: 'PACS Alpha', districtId: DIST_A, societyId: socA, status: 'ACTIVE' },
+    ];
+
+    const findByFilter = <T extends { _id: Types.ObjectId }>(list: T[]) =>
+      vi.fn().mockImplementation((filter: { _id?: string }) =>
+        queryChain(list.find((d) => d._id.toString() === String(filter._id)) ?? null),
+      );
+
+    const models = {
+      Attachment: {
+        create: vi.fn().mockImplementation(async (doc) => ({ _id: attId, ...doc })),
+        updateOne: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue({}) }),
+      },
+      DataUpload: {
+        create: vi.fn().mockImplementation(async (doc) => ({ _id: uplId, ...doc })),
+      },
+      UploadRow: { insertMany: vi.fn().mockResolvedValue([]) },
+      District: {
+        find: vi.fn().mockReturnValue(queryChain(distDocs)),
+        findOne: findByFilter(distDocs),
+      },
+      Society: {
+        find: vi.fn().mockReturnValue(queryChain(socDocs)),
+        findOne: findByFilter(socDocs),
+      },
+      Pacs: {
+        find: vi.fn().mockReturnValue(queryChain(pacsDocs)),
+        findOne: findByFilter(pacsDocs),
+      },
+      Department: { find: vi.fn().mockReturnValue(queryChain([])) },
+    };
+
+    const svc = createUploadsService({
+      getDatabaseConnection: () => ({ readyState: 1, models }) as unknown as Connection,
+      authAuditRepository: { append: vi.fn().mockResolvedValue(undefined) },
+      logger: mockLogger,
+      storageProvider: {
+        name: 'local',
+        store: vi.fn().mockResolvedValue({
+          storageProvider: 'local',
+          storageKey: '550e8400-e29b-41d4-a716-446655440001.csv',
+          cloudinaryAssetId: null,
+          cloudinaryPublicId: null,
+          resourceType: null,
+          format: 'csv',
+        }),
+        delete: vi.fn().mockResolvedValue(undefined),
+      },
+    });
+
+    const csv = Buffer.from('code,name\nDIST_NEW,New District\n', 'utf8').toString('base64');
+
+    // Valid District -> Society -> PACS chain
+    const ok = await svc.createUpload(
+      {
+        fileName: 'valid.csv',
+        contentBase64: csv,
+        districtId: DIST_A.toHexString(),
+        societyId: socA.toHexString(),
+        pacsId: pacsA.toHexString(),
+      },
+      makeMeta('CENTRAL_ADMIN', null),
+    );
+    expect(ok.districtId).toBe(DIST_A.toHexString());
+    expect(ok.societyId).toBe(socA.toHexString());
+    expect(ok.pacsId).toBe(pacsA.toHexString());
+    expect(ok.targetLabel).toBe('DA → SOCA → PACSA (PACS Alpha)');
+
+    // Mismatched Society (belongs to DIST_B) under DIST_A must be rejected
+    await expect(
+      svc.createUpload(
+        {
+          fileName: 'mismatch.csv',
+          contentBase64: csv,
+          districtId: DIST_A.toHexString(),
+          societyId: socB.toHexString(),
+        },
+        makeMeta('CENTRAL_ADMIN', null),
+      ),
+    ).rejects.toBeInstanceOf(ValidationError);
+
+    // Missing/inactive District must be rejected
+    await expect(
+      svc.createUpload(
+        {
+          fileName: 'missing.csv',
+          contentBase64: csv,
+          districtId: new Types.ObjectId().toHexString(),
+        },
+        makeMeta('CENTRAL_ADMIN', null),
+      ),
+    ).rejects.toBeInstanceOf(ValidationError);
+  });
 });

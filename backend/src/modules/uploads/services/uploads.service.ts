@@ -574,12 +574,157 @@ export function createUploadsService(deps: UploadsServiceDeps) {
     throw new ValidationError(detection.reason);
   }
 
+  async function resolveAdminTargetScope(input: {
+    districtId?: string | null;
+    societyId?: string | null;
+    pacsId?: string | null;
+  }): Promise<{
+    districtId: Types.ObjectId | null;
+    societyId: Types.ObjectId | null;
+    pacsId: Types.ObjectId | null;
+    targetLabel: string;
+  }> {
+    if (!input.districtId && !input.societyId && !input.pacsId) {
+      return {
+        districtId: null,
+        societyId: null,
+        pacsId: null,
+        targetLabel: 'All Jurisdictions',
+      };
+    }
+
+    const models = requireUploadsModels(getDatabaseConnection);
+
+    let districtDoc: { _id: Types.ObjectId; code: string; name: string; status: string } | null = null;
+    let societyDoc: {
+      _id: Types.ObjectId;
+      code: string;
+      name: string;
+      districtId: Types.ObjectId;
+      status: string;
+    } | null = null;
+    let pacsDoc: {
+      _id: Types.ObjectId;
+      code: string;
+      name: string;
+      districtId: Types.ObjectId;
+      societyId: Types.ObjectId;
+      status: string;
+    } | null = null;
+
+    if (input.districtId) {
+      districtDoc = await models.District.findOne({ _id: input.districtId, isDeleted: false })
+        .select('_id code name status')
+        .lean<{ _id: Types.ObjectId; code: string; name: string; status: string } | null>()
+        .exec();
+      if (!districtDoc || districtDoc.status !== 'ACTIVE') {
+        throw new ValidationError('Selected target District does not exist or is not ACTIVE');
+      }
+    }
+
+    if (input.societyId) {
+      societyDoc = await models.Society.findOne({ _id: input.societyId, isDeleted: false })
+        .select('_id code name districtId status')
+        .lean<{
+          _id: Types.ObjectId;
+          code: string;
+          name: string;
+          districtId: Types.ObjectId;
+          status: string;
+        } | null>()
+        .exec();
+      if (!societyDoc || societyDoc.status !== 'ACTIVE') {
+        throw new ValidationError('Selected target Society does not exist or is not ACTIVE');
+      }
+      if (districtDoc && societyDoc.districtId.toString() !== districtDoc._id.toString()) {
+        throw new ValidationError(
+          `Selected Society "${societyDoc.code}" does not belong to District "${districtDoc.code}"`,
+        );
+      }
+      if (!districtDoc) {
+        districtDoc = await models.District.findOne({ _id: societyDoc.districtId, isDeleted: false })
+          .select('_id code name status')
+          .lean<{ _id: Types.ObjectId; code: string; name: string; status: string } | null>()
+          .exec();
+        if (!districtDoc || districtDoc.status !== 'ACTIVE') {
+          throw new ValidationError('Parent District of selected Society is not ACTIVE');
+        }
+      }
+    }
+
+    if (input.pacsId) {
+      pacsDoc = await models.Pacs.findOne({ _id: input.pacsId, isDeleted: false })
+        .select('_id code name districtId societyId status')
+        .lean<{
+          _id: Types.ObjectId;
+          code: string;
+          name: string;
+          districtId: Types.ObjectId;
+          societyId: Types.ObjectId;
+          status: string;
+        } | null>()
+        .exec();
+      if (!pacsDoc || pacsDoc.status !== 'ACTIVE') {
+        throw new ValidationError('Selected target PACS does not exist or is not ACTIVE');
+      }
+      if (societyDoc && pacsDoc.societyId.toString() !== societyDoc._id.toString()) {
+        throw new ValidationError(
+          `Selected PACS "${pacsDoc.code}" does not belong to Society "${societyDoc.code}"`,
+        );
+      }
+      if (districtDoc && pacsDoc.districtId.toString() !== districtDoc._id.toString()) {
+        throw new ValidationError(
+          `Selected PACS "${pacsDoc.code}" does not belong to District "${districtDoc.code}"`,
+        );
+      }
+      if (!societyDoc) {
+        societyDoc = await models.Society.findOne({ _id: pacsDoc.societyId, isDeleted: false })
+          .select('_id code name districtId status')
+          .lean<{
+            _id: Types.ObjectId;
+            code: string;
+            name: string;
+            districtId: Types.ObjectId;
+            status: string;
+          } | null>()
+          .exec();
+        if (!societyDoc || societyDoc.status !== 'ACTIVE') {
+          throw new ValidationError('Parent Society of selected PACS is not ACTIVE');
+        }
+      }
+      if (!districtDoc) {
+        districtDoc = await models.District.findOne({ _id: pacsDoc.districtId, isDeleted: false })
+          .select('_id code name status')
+          .lean<{ _id: Types.ObjectId; code: string; name: string; status: string } | null>()
+          .exec();
+        if (!districtDoc || districtDoc.status !== 'ACTIVE') {
+          throw new ValidationError('Parent District of selected PACS is not ACTIVE');
+        }
+      }
+    }
+
+    const parts: string[] = [];
+    if (districtDoc) parts.push(`${districtDoc.code}`);
+    if (societyDoc) parts.push(`${societyDoc.code}`);
+    if (pacsDoc) parts.push(`${pacsDoc.code}`);
+    const primary = pacsDoc ?? societyDoc ?? districtDoc;
+    const targetLabel = primary ? `${parts.join(' → ')} (${primary.name})` : 'All Jurisdictions';
+
+    return {
+      districtId: districtDoc ? new Types.ObjectId(districtDoc._id.toString()) : null,
+      societyId: societyDoc ? new Types.ObjectId(societyDoc._id.toString()) : null,
+      pacsId: pacsDoc ? new Types.ObjectId(pacsDoc._id.toString()) : null,
+      targetLabel,
+    };
+  }
+
   async function processUploadInternal(
     requestedEntityType: UploadEntityType | undefined,
     input: { fileName: string; mimeType?: string; contentBase64: string },
     scopeIds: { districtId: Types.ObjectId | null; societyId: Types.ObjectId | null; pacsId: Types.ObjectId | null },
     parentUploadId: Types.ObjectId | null,
     meta: UploadRequestMeta,
+    explicitTargetLabel?: string,
   ): Promise<UploadBatchDto> {
     const models = requireUploadsModels(getDatabaseConnection);
     const fileInfo = validateAndDecodeUpload(input);
@@ -630,7 +775,8 @@ export function createUploadsService(deps: UploadsServiceDeps) {
     let evaluatedRows: Array<Omit<UploadRowRecord, '_id' | 'uploadId' | 'createdAt' | 'updatedAt'>> = [];
 
     const targetLabel =
-      meta.scope.type === 'ALL'
+      explicitTargetLabel ??
+      (meta.scope.type === 'ALL'
         ? scopeIds.pacsId
           ? `PACS:${scopeIds.pacsId.toString().slice(-6)}`
           : scopeIds.societyId
@@ -638,7 +784,7 @@ export function createUploadsService(deps: UploadsServiceDeps) {
             : scopeIds.districtId
               ? `District:${scopeIds.districtId.toString().slice(-6)}`
               : 'All Jurisdictions'
-        : `${meta.scope.type}`;
+        : `${meta.scope.type}`);
 
     try {
       if (parsedTabular && (fileInfo.fileFormat === 'CSV' || fileInfo.fileFormat === 'XLSX')) {
@@ -774,27 +920,26 @@ export function createUploadsService(deps: UploadsServiceDeps) {
         // Strict server-side scope locking: only CENTRAL_ADMIN may specify a target scope;
         // all other roles are strictly locked to their authenticated account jurisdiction.
         const isAdmin = meta.actor.roleCode === 'CENTRAL_ADMIN';
-        const effDistrictId = isAdmin
-          ? body.districtId
-            ? new Types.ObjectId(body.districtId)
-            : null
-          : meta.scope.districtId
-            ? new Types.ObjectId(meta.scope.districtId)
-            : null;
-        const effSocietyId = isAdmin
-          ? body.societyId
-            ? new Types.ObjectId(body.societyId)
-            : null
-          : meta.scope.societyId
-            ? new Types.ObjectId(meta.scope.societyId)
-            : null;
-        const effPacsId = isAdmin
-          ? body.pacsId
-            ? new Types.ObjectId(body.pacsId)
-            : null
-          : meta.scope.pacsId
-            ? new Types.ObjectId(meta.scope.pacsId)
-            : null;
+        let effDistrictId: Types.ObjectId | null = null;
+        let effSocietyId: Types.ObjectId | null = null;
+        let effPacsId: Types.ObjectId | null = null;
+        let explicitTargetLabel: string | undefined;
+
+        if (isAdmin) {
+          const resolved = await resolveAdminTargetScope({
+            districtId: body.districtId,
+            societyId: body.societyId,
+            pacsId: body.pacsId,
+          });
+          effDistrictId = resolved.districtId;
+          effSocietyId = resolved.societyId;
+          effPacsId = resolved.pacsId;
+          explicitTargetLabel = resolved.targetLabel;
+        } else {
+          effDistrictId = meta.scope.districtId ? new Types.ObjectId(meta.scope.districtId) : null;
+          effSocietyId = meta.scope.societyId ? new Types.ObjectId(meta.scope.societyId) : null;
+          effPacsId = meta.scope.pacsId ? new Types.ObjectId(meta.scope.pacsId) : null;
+        }
 
         return await processUploadInternal(
           body.entityType,
@@ -802,6 +947,7 @@ export function createUploadsService(deps: UploadsServiceDeps) {
           { districtId: effDistrictId, societyId: effSocietyId, pacsId: effPacsId },
           null,
           meta,
+          explicitTargetLabel,
         );
       } catch (err) {
         if (err instanceof AppError) throw err;
