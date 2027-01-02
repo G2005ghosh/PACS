@@ -7,6 +7,10 @@ export interface ApiV1RouterDependencies {
   rolesRouter?: Router;
   permissionsRouter?: Router;
   usersRouter?: Router;
+  auditRouter?: Router;
+  analyticsRouter?: Router;
+  mastersRouter?: Router;
+  uploadsRouter?: Router;
 }
 
 export function createApiV1Router(deps: ApiV1RouterDependencies): Router {
@@ -44,6 +48,22 @@ export function createApiV1Router(deps: ApiV1RouterDependencies): Router {
 
   if (deps.usersRouter !== undefined) {
     router.use('/users', deps.usersRouter);
+  }
+
+  if (deps.auditRouter !== undefined) {
+    router.use('/audit-logs', deps.auditRouter);
+  }
+
+  if (deps.analyticsRouter !== undefined) {
+    router.use('/analytics', deps.analyticsRouter);
+  }
+
+  if (deps.mastersRouter !== undefined) {
+    router.use('/masters', deps.mastersRouter);
+  }
+
+  if (deps.uploadsRouter !== undefined) {
+    router.use('/uploads', deps.uploadsRouter);
   }
 
   return router;

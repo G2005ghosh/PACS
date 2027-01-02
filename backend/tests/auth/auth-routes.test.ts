@@ -727,14 +727,24 @@ describe('HTTP /api/v1/auth/* routes (black-box Supertest)', () => {
 
     const { csrfToken, csrfCookie } = await fetchCsrf(harness.app);
 
+    // Missing roleCode must be rejected with 400 VALIDATION_ERROR
+    const missingRoleRes = await request(harness.app)
+      .post('/api/v1/auth/login')
+      .set('Origin', ALLOWED_ORIGIN)
+      .set('Cookie', [csrfCookie])
+      .set('X-CSRF-Token', csrfToken)
+      .send({ loginId: 'pacs.officer1', password: 'Valid#PacsPass1!' });
+    expect(missingRoleRes.status).toBe(400);
+    expect(missingRoleRes.body.error.code).toBe(ErrorCode.VALIDATION_ERROR);
+
     // Negative cases: wrong password, unknown loginId, LOCKED, DEACTIVATED, lockUntil>now, deleted, roleCode mismatch
     const negativePayloads = [
-      { loginId: 'pacs.officer1', password: 'Wrong#Password1!' },
-      { loginId: 'nonexistent.user', password: 'Wrong#Password1!' },
-      { loginId: lockedUser.loginId, password: 'Valid#PacsPass1!' },
-      { loginId: deactivatedUser.loginId, password: 'Valid#PacsPass1!' },
-      { loginId: timedLockUser.loginId, password: 'Valid#PacsPass1!' },
-      { loginId: deletedUser.loginId, password: 'Valid#PacsPass1!' },
+      { loginId: 'pacs.officer1', password: 'Wrong#Password1!', roleCode: 'PACS_USER' },
+      { loginId: 'nonexistent.user', password: 'Wrong#Password1!', roleCode: 'PACS_USER' },
+      { loginId: lockedUser.loginId, password: 'Valid#PacsPass1!', roleCode: 'PACS_USER' },
+      { loginId: deactivatedUser.loginId, password: 'Valid#PacsPass1!', roleCode: 'PACS_USER' },
+      { loginId: timedLockUser.loginId, password: 'Valid#PacsPass1!', roleCode: 'PACS_USER' },
+      { loginId: deletedUser.loginId, password: 'Valid#PacsPass1!', roleCode: 'PACS_USER' },
       { loginId: activeUser.loginId, password: 'Valid#PacsPass1!', roleCode: 'CENTRAL_ADMIN' },
     ];
 
@@ -805,7 +815,7 @@ describe('HTTP /api/v1/auth/* routes (black-box Supertest)', () => {
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: user.loginId, password: 'Valid#PacsPass1!' });
+      .send({ loginId: user.loginId, password: 'Valid#PacsPass1!', roleCode: 'PACS_USER' });
 
     expect(res.status).toBe(200);
     expect(user.pepperVersion).toBe(2);
@@ -822,7 +832,7 @@ describe('HTTP /api/v1/auth/* routes (black-box Supertest)', () => {
     const noCsrf = await request(harness.app)
       .post('/api/v1/auth/login')
       .set('Origin', ALLOWED_ORIGIN)
-      .send({ loginId: 'pacs.officer1', password: 'Wrong#Password1!' });
+      .send({ loginId: 'pacs.officer1', password: 'Wrong#Password1!', roleCode: 'PACS_USER' });
     expect(noCsrf.status).toBe(403);
     expect(noCsrf.body.error.code).toBe(ErrorCode.CSRF_INVALID);
 
@@ -833,7 +843,7 @@ describe('HTTP /api/v1/auth/* routes (black-box Supertest)', () => {
         .set('Origin', ALLOWED_ORIGIN)
         .set('Cookie', [csrfCookie])
         .set('X-CSRF-Token', csrfToken)
-        .send({ loginId: 'pacs.officer1', password: 'Wrong#Password1!' });
+        .send({ loginId: 'pacs.officer1', password: 'Wrong#Password1!', roleCode: 'PACS_USER' });
       expect(fail.status).toBe(401);
     }
 
@@ -842,7 +852,7 @@ describe('HTTP /api/v1/auth/* routes (black-box Supertest)', () => {
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: 'pacs.officer1', password: 'Valid#PacsPass1!' });
+      .send({ loginId: 'pacs.officer1', password: 'Valid#PacsPass1!', roleCode: 'PACS_USER' });
     expect(locked.status).toBe(423);
     expect(locked.body.error.code).toBe(ErrorCode.ACCOUNT_LOCKED);
     expect(Number(locked.headers['retry-after'])).toBeGreaterThan(0);
@@ -858,7 +868,7 @@ describe('HTTP /api/v1/auth/* routes (black-box Supertest)', () => {
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: user.loginId, password: 'Valid#PacsPass1!' });
+      .send({ loginId: user.loginId, password: 'Valid#PacsPass1!', roleCode: 'PACS_USER' });
     expect(loginRes.status).toBe(200);
     const firstRefreshToken = extractCookieValue(getSetCookies(loginRes), 'refresh_token')!;
 
@@ -909,7 +919,7 @@ describe('HTTP /api/v1/auth/* routes (black-box Supertest)', () => {
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: user.loginId, password: 'Valid#PacsPass1!' });
+      .send({ loginId: user.loginId, password: 'Valid#PacsPass1!', roleCode: 'PACS_USER' });
     const rt2 = extractCookieValue(getSetCookies(login2), 'refresh_token')!;
     harness.advanceMs(31 * 60 * 1000);
     const inactiveRefresh = await request(harness.app)
@@ -925,7 +935,7 @@ describe('HTTP /api/v1/auth/* routes (black-box Supertest)', () => {
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: user.loginId, password: 'Valid#PacsPass1!' });
+      .send({ loginId: user.loginId, password: 'Valid#PacsPass1!', roleCode: 'PACS_USER' });
     const rt3 = extractCookieValue(getSetCookies(login3), 'refresh_token')!;
     for (const s of harness.sessions.values()) {
       s.lastActivityAt = new Date(s.expiresAt.getTime());
@@ -969,7 +979,7 @@ describe('HTTP /api/v1/auth/* routes (black-box Supertest)', () => {
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: user.loginId, password: 'Valid#PacsPass1!' });
+      .send({ loginId: user.loginId, password: 'Valid#PacsPass1!', roleCode: 'PACS_USER' });
     const rt1 = extractCookieValue(getSetCookies(login1), 'refresh_token')!;
     const at1 = login1.body.data.accessToken as string;
 
@@ -999,7 +1009,7 @@ describe('HTTP /api/v1/auth/* routes (black-box Supertest)', () => {
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: user.loginId, password: 'Valid#PacsPass1!' });
+      .send({ loginId: user.loginId, password: 'Valid#PacsPass1!', roleCode: 'PACS_USER' });
     const rt2 = extractCookieValue(getSetCookies(login2), 'refresh_token')!;
     const refresh2 = await request(harness.app)
       .post('/api/v1/auth/refresh')
@@ -1029,13 +1039,13 @@ describe('HTTP /api/v1/auth/* routes (black-box Supertest)', () => {
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: user.loginId, password: 'Valid#PacsPass1!' });
+      .send({ loginId: user.loginId, password: 'Valid#PacsPass1!', roleCode: 'PACS_USER' });
     const loginB = await request(harness.app)
       .post('/api/v1/auth/login')
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: user.loginId, password: 'Valid#PacsPass1!' });
+      .send({ loginId: user.loginId, password: 'Valid#PacsPass1!', roleCode: 'PACS_USER' });
 
     const rtA = extractCookieValue(getSetCookies(loginA), 'refresh_token')!;
     const atA = loginA.body.data.accessToken as string;
@@ -1068,19 +1078,19 @@ describe('HTTP /api/v1/auth/* routes (black-box Supertest)', () => {
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: user1.loginId, password: 'Valid#PacsPass1!' });
+      .send({ loginId: user1.loginId, password: 'Valid#PacsPass1!', roleCode: 'PACS_USER' });
     const login1b = await request(harness.app)
       .post('/api/v1/auth/login')
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: user1.loginId, password: 'Valid#PacsPass1!' });
+      .send({ loginId: user1.loginId, password: 'Valid#PacsPass1!', roleCode: 'PACS_USER' });
     const login2 = await request(harness.app)
       .post('/api/v1/auth/login')
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: user2.loginId, password: 'Valid#PacsPass1!' });
+      .send({ loginId: user2.loginId, password: 'Valid#PacsPass1!', roleCode: 'PACS_USER' });
 
     const at1a = login1a.body.data.accessToken as string;
     const sid1a = login1a.body.data.sessionId as string;
@@ -1153,7 +1163,7 @@ describe('HTTP /api/v1/auth/* routes (black-box Supertest)', () => {
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: user.loginId, password: 'Valid#PacsPass1!' });
+      .send({ loginId: user.loginId, password: 'Valid#PacsPass1!', roleCode: 'PACS_USER' });
     const accessToken = loginRes.body.data.accessToken as string;
 
     // Wrong current password -> 401 + PASSWORD_CHANGE_FAILED
@@ -1303,7 +1313,7 @@ describe('HTTP /api/v1/auth/* routes (black-box Supertest)', () => {
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: user.loginId, password: 'Valid#PacsPass1!' });
+      .send({ loginId: user.loginId, password: 'Valid#PacsPass1!', roleCode: 'PACS_USER' });
     expect(loginRes.status).toBe(200);
     const activeAccessToken = loginRes.body.data.accessToken as string;
     const activeRefreshToken = extractCookieValue(getSetCookies(loginRes), 'refresh_token')!;
@@ -1368,7 +1378,7 @@ describe('HTTP /api/v1/auth/* routes (black-box Supertest)', () => {
 
     const registerRes = await request(app)
       .post('/api/v1/auth/register')
-      .send({ loginId: 'hacker', password: 'Valid#PacsPass1!' });
+      .send({ loginId: 'hacker', password: 'Valid#PacsPass1!', roleCode: 'PACS_USER' });
     expect(registerRes.status).toBe(404);
 
     const allowedPreflight = await request(app)

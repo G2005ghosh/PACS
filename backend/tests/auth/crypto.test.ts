@@ -175,19 +175,25 @@ describe('auth/crypto/password (Argon2id + versioned peppers + policy)', () => {
     await expect(v1Hasher.hashPassword('')).rejects.toBeInstanceOf(ValidationError);
   });
 
-  it('enforces password complexity rules and rejects loginId/common weak passwords with 422', () => {
+  it('enforces 10-128 char length and rejects common weak passwords while allowing flexible character sets', () => {
     const hasher = createPasswordHasher(createHasherEnv());
 
-    expect(() => hasher.validatePasswordComplexity('Valid#Pacs901!', 'pacs.officer')).not.toThrow();
+    const validCases: Array<[string, string | undefined]> = [
+      ['Valid#Pacs901!', 'pacs.officer'],
+      ['lowercaseonlypassword', 'admin'],
+      ['UPPERCASEONLYPASSWORD', 'admin'],
+      ['NoDigitsHereAtAll', undefined],
+      ['NoSpecialChar1234', undefined],
+      ['MyPacs.Officer#123', 'PACS.Officer'],
+    ];
+
+    for (const [candidate, loginId] of validCases) {
+      expect(() => hasher.validatePasswordComplexity(candidate, loginId)).not.toThrow();
+    }
 
     const invalidCases: Array<[string, string | undefined]> = [
       ['Short#1', undefined],
       [`${'A'.repeat(120)}a1!234567`, undefined],
-      ['lowercase123!', undefined],
-      ['UPPERCASE123!', undefined],
-      ['NoDigitsHere!', undefined],
-      ['NoSpecialChar123', undefined],
-      ['MyPacs.Officer#123', 'PACS.Officer'],
       ['Password@123', undefined],
       ['Admin@1234', undefined],
     ];

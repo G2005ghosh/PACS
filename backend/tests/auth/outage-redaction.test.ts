@@ -289,7 +289,7 @@ describe('Redis & MongoDB outage fail-closed matrix', () => {
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: 'outage.user', password: TEST_PLAINTEXT_PASSWORD });
+      .send({ loginId: 'outage.user', password: TEST_PLAINTEXT_PASSWORD, roleCode: 'PACS_USER' });
     expect(loginRes.status).toBe(200);
     const accessToken = loginRes.body.data.accessToken as string;
 
@@ -308,7 +308,7 @@ describe('Redis & MongoDB outage fail-closed matrix', () => {
         .set('Origin', ALLOWED_ORIGIN)
         .set('Cookie', [csrfCookie])
         .set('X-CSRF-Token', csrfToken)
-        .send({ loginId: 'outage.user', password: TEST_PLAINTEXT_PASSWORD });
+        .send({ loginId: 'outage.user', password: TEST_PLAINTEXT_PASSWORD, roleCode: 'PACS_USER' });
       expect(loginOutage.status).toBe(503);
       expect(loginOutage.body.error.code).toBe(ErrorCode.SERVICE_UNAVAILABLE);
       expect(loginOutage.headers['retry-after']).toBe('30');
@@ -426,7 +426,7 @@ describe('Redis & MongoDB outage fail-closed matrix', () => {
         .set('Origin', ALLOWED_ORIGIN)
         .set('Cookie', [csrfCookie])
         .set('X-CSRF-Token', csrfToken)
-        .send({ loginId: 'outage.user', password: TEST_PLAINTEXT_PASSWORD });
+        .send({ loginId: 'outage.user', password: TEST_PLAINTEXT_PASSWORD, roleCode: 'PACS_USER' });
       expect(loginRes.status).toBe(503);
       expect(loginRes.body.error.code).toBe(ErrorCode.SERVICE_UNAVAILABLE);
 
@@ -629,7 +629,7 @@ describe('Secret redaction across Pino logs, HTTP responses, and audit_logs', ()
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: 'redact.user', password: 'Wrong#SecretInput1!' });
+      .send({ loginId: 'redact.user', password: 'Wrong#SecretInput1!', roleCode: 'PACS_USER' });
     expect(badLoginRes.status).toBe(401);
 
     const csrfFailRes = await request(app)
@@ -637,7 +637,7 @@ describe('Secret redaction across Pino logs, HTTP responses, and audit_logs', ()
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', 'wrong-csrf-attempt-token')
-      .send({ loginId: 'redact.user', password: TEST_PLAINTEXT_PASSWORD });
+      .send({ loginId: 'redact.user', password: TEST_PLAINTEXT_PASSWORD, roleCode: 'PACS_USER' });
     expect(csrfFailRes.status).toBe(403);
 
     const okLoginRes = await request(app)
@@ -645,7 +645,7 @@ describe('Secret redaction across Pino logs, HTTP responses, and audit_logs', ()
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: 'redact.user', password: TEST_PLAINTEXT_PASSWORD });
+      .send({ loginId: 'redact.user', password: TEST_PLAINTEXT_PASSWORD, roleCode: 'PACS_USER' });
     expect(okLoginRes.status).toBe(200);
     const accessToken = okLoginRes.body.data.accessToken as string;
     const setCookies = okLoginRes.headers['set-cookie'] as unknown as string[];

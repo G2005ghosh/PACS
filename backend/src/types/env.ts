@@ -8,6 +8,9 @@ export interface EnvConfig {
   NODE_ENV: NodeEnv;
   PORT: number;
   MONGODB_URI: string;
+  MONGODB_DATABASE_NAME: string | undefined;
+  MONGODB_EXPECTED_HOST: string | undefined;
+  MONGODB_AUTO_INDEX: boolean | undefined;
   REDIS_QUEUE_URL: string;
   REDIS_SECURITY_URL: string;
   REDIS_TLS_ENABLED: boolean;

@@ -91,8 +91,12 @@ describe.skipIf(!bothRedisReachable)(
       expect(lastFailure.failureCount).toBe(5);
       expect(lastFailure.locked).toBe(true);
 
-      const blockedCheck = await rateLimiter.checkLoginAllowed({ ip: '10.10.1.5', loginId });
-      expect(blockedCheck.allowed).toBe(false);
+      await expect(
+        rateLimiter.checkLoginAllowed({ ip: '10.10.1.5', loginId }),
+      ).rejects.toMatchObject({
+        statusCode: 423,
+        code: 'ACCOUNT_LOCKED',
+      });
 
       await rateLimiter.resetLoginFailures({ ip: '10.10.1.5', loginId });
       const postResetCheck = await rateLimiter.checkLoginAllowed({ ip: '10.10.1.5', loginId });

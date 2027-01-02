@@ -122,10 +122,11 @@ describe('Audit Log Date & IST (Asia/Kolkata) Timezone Accuracy', () => {
     const repo = createPrototypeLocalAuditRepository(storage);
     const sessionRef = createSessionRef();
 
-    // AppContext forwards sessionWithRef.authenticatedAt to LOGIN_SUCCESS
+    // AppContext forwards nextSession.authenticatedAt; authMapper populates authenticatedAtMs
     const appCtxSrc = readSrc('AppContext.tsx');
-    assert.match(appCtxSrc, /occurredAt:\s*sessionWithRef\.authenticatedAt/);
-    assert.match(appCtxSrc, /authenticatedAtMs/);
+    const authMapperSrc = readSrc('services/authMapper.ts');
+    assert.match(appCtxSrc, /occurredAt:\s*nextSession\.authenticatedAt/);
+    assert.match(authMapperSrc, /authenticatedAtMs/);
 
     const loginEv = repo.appendEvent({
       actor: authRes.session.fullName,

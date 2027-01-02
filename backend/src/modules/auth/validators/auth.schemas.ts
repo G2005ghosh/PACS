@@ -14,7 +14,9 @@ export const loginBodySchema = z
       .string()
       .min(1, 'password is required')
       .max(128, 'password must not exceed 128 characters'),
-    roleCode: z.enum(OFFICIAL_ROLES).optional(),
+    roleCode: z.enum(OFFICIAL_ROLES, {
+      message: 'Role selection is required and must be one of the seven official roles',
+    }),
   })
   .strict();
 

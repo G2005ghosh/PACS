@@ -34,7 +34,7 @@ export interface AuthServiceDeps {
 export interface LoginServiceInput {
   loginId: string;
   password: string;
-  roleCode?: SafeUserDto['roleCode'];
+  roleCode: SafeUserDto['roleCode'];
   ipAddress: string;
   userAgent: string;
   requestId: string;
@@ -159,7 +159,7 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
         user.passwordHash,
         user.pepperVersion,
       );
-      const roleMismatch = input.roleCode !== undefined && input.roleCode !== user.roleCode;
+      const roleMismatch = input.roleCode !== user.roleCode;
 
       if (!passwordValid || roleMismatch) {
         await rateLimiter.recordLoginFailure({
@@ -188,7 +188,7 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
         });
 
         throw new UnauthorizedError(
-          'Invalid login credentials',
+          !passwordValid ? 'Invalid login credentials' : 'Selected role does not match this account',
           ErrorCode.AUTH_INVALID_CREDENTIALS,
         );
       }

@@ -1,11 +1,22 @@
+import { isIP } from 'node:net';
 import { z } from 'zod';
 import type { EnvConfig, JwtAlgorithm } from '../types/env.js';
+import { redactSecretsInText } from '../utils/redact.js';
 import { parseTrustProxy } from './security.js';
 
 const NODE_ENV_VALUES = ['development', 'test', 'production'] as const;
 const LOG_LEVEL_VALUES = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'] as const;
 const JWT_ALGORITHM_VALUES = ['RS256', 'EdDSA'] as const;
 const AUTH_PEPPER_KEY_PATTERN = /^AUTH_PEPPER_V([1-9]\d*)$/;
+export const MONGO_DB_NAME_PATTERN = /^[a-zA-Z0-9_-]{1,63}$/;
+const LOCAL_OR_LOOPBACK_HOSTS = new Set([
+  'localhost',
+  'localhost.localdomain',
+  '127.0.0.1',
+  '::1',
+  '0:0:0:0:0:0:0:1',
+  '0.0.0.0',
+]);
 
 function emptyToUndefined(value: string | undefined): string | undefined {
   if (value === undefined) {
@@ -37,6 +48,29 @@ function parseBooleanString(
     message: `${fieldName} must be "true" or "false"`,
   });
   return z.NEVER;
+}
+
+function parseOptionalBooleanString(
+  raw: string | undefined,
+  fieldName: string,
+  ctx: z.RefinementCtx,
+): boolean | undefined {
+  const normalized = emptyToUndefined(raw);
+  if (normalized === undefined) {
+    return undefined;
+  }
+  if (normalized === 'true') {
+    return true;
+  }
+  if (normalized === 'false') {
+    return false;
+  }
+  ctx.addIssue({
+    code: z.ZodIssueCode.custom,
+    path: [fieldName],
+    message: `${fieldName} must be "true" or "false"`,
+  });
+  return undefined;
 }
 
 function parseIntegerString(
@@ -105,6 +139,27 @@ function validateUriWithProtocols(
     return z.NEVER;
   }
 
+  if (allowedProtocols.includes('mongodb:') && /^mongodb(?:\+srv)?:\/\//i.test(normalized)) {
+    const mongoParsed = tryParseMongoTarget(normalized);
+    if (mongoParsed.target === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [fieldName],
+        message: mongoParsed.issueMessage ?? `${fieldName} must be a valid URI`,
+      });
+      return z.NEVER;
+    }
+    if (!allowedProtocols.includes(mongoParsed.target.protocol)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [fieldName],
+        message: `${fieldName} must use an allowed scheme (${allowedProtocols.join(', ')}) and include a host`,
+      });
+      return z.NEVER;
+    }
+    return normalized;
+  }
+
   let parsed: URL;
   try {
     parsed = new URL(normalized);
@@ -127,6 +182,400 @@ function validateUriWithProtocols(
   }
 
   return normalized;
+}
+
+export interface ParsedMongoTarget {
+  protocol: 'mongodb:' | 'mongodb+srv:';
+  hosts: readonly string[];
+  databaseName: string | undefined;
+}
+
+export interface CanonicalMongoConfigInput {
+  MONGODB_URI: string;
+  MONGODB_DATABASE_NAME?: string | undefined;
+  MONGODB_EXPECTED_HOST?: string | undefined;
+}
+
+export interface CanonicalMongoConfigResult {
+  protocol: 'mongodb:' | 'mongodb+srv:';
+  hosts: readonly string[];
+  databaseName: string;
+  expectedHost: string | undefined;
+}
+
+interface MongoValidationIssue {
+  path: 'MONGODB_URI' | 'MONGODB_DATABASE_NAME' | 'MONGODB_EXPECTED_HOST';
+  message: string;
+}
+
+function isLocalOrLoopbackHost(hostname: string): boolean {
+  const unbracketed = hostname
+    .trim()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '')
+    .toLowerCase();
+  if (LOCAL_OR_LOOPBACK_HOSTS.has(unbracketed)) {
+    return true;
+  }
+  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(unbracketed);
+}
+
+function isValidExpectedHostSyntax(hostname: string): boolean {
+  if (hostname.length === 0) {
+    return false;
+  }
+  if (/[\s,/?#@:]/.test(hostname)) {
+    return false;
+  }
+  return true;
+}
+
+function parseStandardMongoSegment(segment: string): { host?: string; error?: string } {
+  if (segment.length === 0) {
+    return { error: 'MONGODB_URI contains an empty host entry' };
+  }
+  if (/[\s@/?#\\]/.test(segment)) {
+    return { error: 'MONGODB_URI must be a valid URI' };
+  }
+
+  if (segment.startsWith('[')) {
+    const closeBracketIdx = segment.indexOf(']');
+    if (closeBracketIdx <= 1) {
+      return { error: 'MONGODB_URI contains a malformed IPv6 host' };
+    }
+    const ipv6Inner = segment.slice(1, closeBracketIdx);
+    if (isIP(ipv6Inner) !== 6) {
+      return { error: 'MONGODB_URI contains an invalid IPv6 host' };
+    }
+    const remainder = segment.slice(closeBracketIdx + 1);
+    if (remainder.length > 0) {
+      const portMatch = /^:(\d+)$/.exec(remainder);
+      if (!portMatch) {
+        return { error: 'MONGODB_URI contains an invalid port' };
+      }
+      const port = Number.parseInt(portMatch[1] ?? '0', 10);
+      if (!Number.isSafeInteger(port) || port < 1 || port > 65535) {
+        return { error: 'MONGODB_URI port must be between 1 and 65535' };
+      }
+    }
+    return { host: `[${ipv6Inner.toLowerCase()}]` };
+  }
+
+  if (segment.includes('[') || segment.includes(']')) {
+    return { error: 'MONGODB_URI contains a malformed host' };
+  }
+
+  const colonIdx = segment.indexOf(':');
+  if (colonIdx !== segment.lastIndexOf(':')) {
+    return { error: 'MONGODB_URI contains a malformed host:port entry' };
+  }
+
+  let hostPart = segment;
+  if (colonIdx >= 0) {
+    hostPart = segment.slice(0, colonIdx);
+    const portPart = segment.slice(colonIdx + 1);
+    if (hostPart.length === 0) {
+      return { error: 'MONGODB_URI contains an empty host entry' };
+    }
+    if (!/^\d+$/.test(portPart)) {
+      return { error: 'MONGODB_URI contains an invalid port' };
+    }
+    const port = Number.parseInt(portPart, 10);
+    if (!Number.isSafeInteger(port) || port < 1 || port > 65535) {
+      return { error: 'MONGODB_URI port must be between 1 and 65535' };
+    }
+  }
+
+  let parsedHost: URL;
+  try {
+    parsedHost = new URL(`http://${hostPart}`);
+  } catch {
+    return { error: 'MONGODB_URI must be a valid URI' };
+  }
+
+  if (
+    parsedHost.hostname.length === 0 ||
+    parsedHost.port.length > 0 ||
+    parsedHost.username.length > 0 ||
+    parsedHost.password.length > 0
+  ) {
+    return { error: 'MONGODB_URI must be a valid URI' };
+  }
+
+  return { host: parsedHost.hostname.toLowerCase() };
+}
+
+function tryParseMongoTarget(rawUri: string): {
+  target?: ParsedMongoTarget;
+  issueMessage?: string;
+} {
+  const normalized = rawUri.trim();
+  if (normalized.length === 0) {
+    return { issueMessage: 'MONGODB_URI is required' };
+  }
+  if (/\s/.test(normalized)) {
+    return { issueMessage: 'MONGODB_URI must be a valid URI' };
+  }
+
+  const lowerPrefix = normalized.toLowerCase();
+  if (lowerPrefix.startsWith('mongodb://')) {
+    const rest = normalized.slice('mongodb://'.length);
+    const delimiterIndices = [rest.indexOf('/'), rest.indexOf('?'), rest.indexOf('#')].filter(
+      (idx) => idx >= 0,
+    );
+    const authorityEnd = delimiterIndices.length > 0 ? Math.min(...delimiterIndices) : rest.length;
+    const authority = rest.slice(0, authorityEnd);
+    const suffix = rest.slice(authorityEnd);
+
+    const atIdx = authority.lastIndexOf('@');
+    const hostListPart = atIdx >= 0 ? authority.slice(atIdx + 1) : authority;
+    if (hostListPart.length === 0) {
+      return {
+        issueMessage:
+          'MONGODB_URI must use an allowed scheme (mongodb:, mongodb+srv:) and include a host',
+      };
+    }
+
+    const segments = hostListPart.split(',');
+    const hosts: string[] = [];
+    for (const segment of segments) {
+      const parsedSegment = parseStandardMongoSegment(segment);
+      if (parsedSegment.host === undefined) {
+        return { issueMessage: parsedSegment.error ?? 'MONGODB_URI must be a valid URI' };
+      }
+      hosts.push(parsedSegment.host);
+    }
+
+    let suffixUrl: URL;
+    try {
+      suffixUrl = new URL(`mongodb://placeholder.invalid${suffix}`);
+    } catch {
+      return { issueMessage: 'MONGODB_URI must be a valid URI' };
+    }
+
+    const normalizedPath = suffixUrl.pathname.replace(/^\/+|\/+$/g, '');
+    if (normalizedPath.includes('/')) {
+      return {
+        issueMessage: 'MONGODB_URI pathname must contain at most a single database name segment',
+      };
+    }
+
+    let databaseName: string | undefined;
+    if (normalizedPath.length > 0) {
+      if (!MONGO_DB_NAME_PATTERN.test(normalizedPath)) {
+        return {
+          issueMessage: 'MONGODB_URI database name must match ^[a-zA-Z0-9_-]{1,63}$',
+        };
+      }
+      databaseName = normalizedPath;
+    }
+
+    return {
+      target: {
+        protocol: 'mongodb:',
+        hosts,
+        databaseName,
+      },
+    };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(normalized);
+  } catch {
+    return { issueMessage: 'MONGODB_URI must be a valid URI' };
+  }
+
+  if (
+    (parsed.protocol !== 'mongodb:' && parsed.protocol !== 'mongodb+srv:') ||
+    parsed.hostname.length === 0
+  ) {
+    return {
+      issueMessage:
+        'MONGODB_URI must use an allowed scheme (mongodb:, mongodb+srv:) and include a host',
+    };
+  }
+
+  const hosts = parsed.hostname.split(',').map((host) => host.trim().toLowerCase());
+  if (hosts.some((host) => host.length === 0)) {
+    return { issueMessage: 'MONGODB_URI contains an empty host entry' };
+  }
+
+  if (parsed.protocol === 'mongodb+srv:' && hosts.length > 1) {
+    return {
+      issueMessage: 'MONGODB_URI with mongodb+srv: scheme must specify a single SRV hostname',
+    };
+  }
+
+  const normalizedPath = parsed.pathname.replace(/^\/+|\/+$/g, '');
+  if (normalizedPath.includes('/')) {
+    return {
+      issueMessage: 'MONGODB_URI pathname must contain at most a single database name segment',
+    };
+  }
+
+  let databaseName: string | undefined;
+  if (normalizedPath.length > 0) {
+    if (!MONGO_DB_NAME_PATTERN.test(normalizedPath)) {
+      return {
+        issueMessage: 'MONGODB_URI database name must match ^[a-zA-Z0-9_-]{1,63}$',
+      };
+    }
+    databaseName = normalizedPath;
+  }
+
+  return {
+    target: {
+      protocol: parsed.protocol,
+      hosts,
+      databaseName,
+    },
+  };
+}
+
+export function parseMongoTarget(rawUri: string): ParsedMongoTarget {
+  const parsed = tryParseMongoTarget(rawUri);
+  if (parsed.target === undefined) {
+    throw new Error(redactSecretsInText(parsed.issueMessage ?? 'MONGODB_URI is invalid'));
+  }
+  return parsed.target;
+}
+
+function validateCanonicalMongoConfig(config: CanonicalMongoConfigInput): {
+  issues: MongoValidationIssue[];
+  result?: CanonicalMongoConfigResult;
+} {
+  const issues: MongoValidationIssue[] = [];
+  const parsedUri = tryParseMongoTarget(config.MONGODB_URI);
+
+  if (parsedUri.target === undefined) {
+    issues.push({
+      path: 'MONGODB_URI',
+      message: parsedUri.issueMessage ?? 'MONGODB_URI is invalid',
+    });
+  }
+
+  const configuredDbName = config.MONGODB_DATABASE_NAME;
+  let validConfiguredDbName: string | undefined;
+  if (configuredDbName !== undefined) {
+    if (!MONGO_DB_NAME_PATTERN.test(configuredDbName)) {
+      issues.push({
+        path: 'MONGODB_DATABASE_NAME',
+        message: 'MONGODB_DATABASE_NAME must match ^[a-zA-Z0-9_-]{1,63}$',
+      });
+    } else {
+      validConfiguredDbName = configuredDbName;
+    }
+  }
+
+  const uriPathDb = parsedUri.target?.databaseName;
+  if (parsedUri.target !== undefined && uriPathDb === undefined && configuredDbName === undefined) {
+    issues.push({
+      path: 'MONGODB_URI',
+      message:
+        'MONGODB_URI must specify a database name or MONGODB_DATABASE_NAME must be configured',
+    });
+  }
+
+  if (
+    validConfiguredDbName !== undefined &&
+    uriPathDb !== undefined &&
+    validConfiguredDbName !== uriPathDb
+  ) {
+    issues.push({
+      path: 'MONGODB_DATABASE_NAME',
+      message: `MONGODB_DATABASE_NAME ("${validConfiguredDbName}") must match MONGODB_URI database ("${uriPathDb}")`,
+    });
+  }
+
+  const rawExpectedHost = config.MONGODB_EXPECTED_HOST;
+  let normalizedExpectedHost: string | undefined;
+  if (rawExpectedHost !== undefined) {
+    const trimmedExpectedHost = rawExpectedHost.trim().toLowerCase();
+    if (trimmedExpectedHost.length === 0) {
+      issues.push({
+        path: 'MONGODB_EXPECTED_HOST',
+        message: 'MONGODB_EXPECTED_HOST must not be empty when set',
+      });
+    } else if (isLocalOrLoopbackHost(trimmedExpectedHost)) {
+      issues.push({
+        path: 'MONGODB_EXPECTED_HOST',
+        message: 'MONGODB_EXPECTED_HOST must not be a local or loopback host',
+      });
+    } else if (!isValidExpectedHostSyntax(trimmedExpectedHost)) {
+      issues.push({
+        path: 'MONGODB_EXPECTED_HOST',
+        message:
+          'MONGODB_EXPECTED_HOST must be a single hostname without scheme, port, path, or whitespace',
+      });
+    } else {
+      normalizedExpectedHost = trimmedExpectedHost;
+    }
+
+    if (configuredDbName === undefined) {
+      issues.push({
+        path: 'MONGODB_DATABASE_NAME',
+        message: 'MONGODB_DATABASE_NAME is required when MONGODB_EXPECTED_HOST is configured',
+      });
+    }
+
+    if (parsedUri.target !== undefined) {
+      if (parsedUri.target.hosts.some((host) => isLocalOrLoopbackHost(host))) {
+        issues.push({
+          path: 'MONGODB_URI',
+          message:
+            'MONGODB_URI must not target local or loopback hosts when MONGODB_EXPECTED_HOST is configured',
+        });
+      } else if (
+        normalizedExpectedHost !== undefined &&
+        (parsedUri.target.hosts.length !== 1 ||
+          parsedUri.target.hosts[0] !== normalizedExpectedHost)
+      ) {
+        issues.push({
+          path: 'MONGODB_URI',
+          message: `MONGODB_URI host does not match MONGODB_EXPECTED_HOST ("${normalizedExpectedHost}")`,
+        });
+      }
+    }
+  }
+
+  if (issues.length > 0 || parsedUri.target === undefined) {
+    return { issues };
+  }
+
+  const resolvedDbName = validConfiguredDbName ?? uriPathDb;
+  if (resolvedDbName === undefined) {
+    return {
+      issues: [
+        {
+          path: 'MONGODB_URI',
+          message:
+            'MONGODB_URI must specify a database name or MONGODB_DATABASE_NAME must be configured',
+        },
+      ],
+    };
+  }
+
+  return {
+    issues,
+    result: {
+      protocol: parsedUri.target.protocol,
+      hosts: parsedUri.target.hosts,
+      databaseName: resolvedDbName,
+      expectedHost: normalizedExpectedHost,
+    },
+  };
+}
+
+export function assertCanonicalMongoConfig(
+  config: CanonicalMongoConfigInput,
+): CanonicalMongoConfigResult {
+  const validation = validateCanonicalMongoConfig(config);
+  if (validation.issues.length > 0 || validation.result === undefined) {
+    const summary = validation.issues.map((issue) => `${issue.path}: ${issue.message}`).join('; ');
+    throw new Error(redactSecretsInText(`Invalid MongoDB configuration: ${summary}`));
+  }
+  return validation.result;
 }
 
 function normalizeRedisTarget(rawUri: string): string {
@@ -403,6 +852,29 @@ const rawEnvSchema = z
       ctx,
     );
 
+    const mongodbDatabaseName = emptyToUndefined(raw['MONGODB_DATABASE_NAME']);
+    const mongodbExpectedHost = emptyToUndefined(raw['MONGODB_EXPECTED_HOST']);
+    const mongodbAutoIndex = parseOptionalBooleanString(
+      raw['MONGODB_AUTO_INDEX'],
+      'MONGODB_AUTO_INDEX',
+      ctx,
+    );
+
+    if (typeof mongodbUri === 'string' && mongodbUri.length > 0) {
+      const mongoValidation = validateCanonicalMongoConfig({
+        MONGODB_URI: mongodbUri,
+        MONGODB_DATABASE_NAME: mongodbDatabaseName,
+        MONGODB_EXPECTED_HOST: mongodbExpectedHost,
+      });
+      for (const issue of mongoValidation.issues) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [issue.path],
+          message: issue.message,
+        });
+      }
+    }
+
     const redisQueueUrl = validateUriWithProtocols(
       raw['REDIS_QUEUE_URL'],
       ['redis:', 'rediss:'],
@@ -674,6 +1146,9 @@ const rawEnvSchema = z
       NODE_ENV: nodeEnv,
       PORT: port,
       MONGODB_URI: mongodbUri,
+      MONGODB_DATABASE_NAME: mongodbDatabaseName,
+      MONGODB_EXPECTED_HOST: mongodbExpectedHost,
+      MONGODB_AUTO_INDEX: mongodbAutoIndex,
       REDIS_QUEUE_URL: redisQueueUrl,
       REDIS_SECURITY_URL: redisSecurityUrl,
       REDIS_TLS_ENABLED: redisTlsEnabled,
@@ -707,7 +1182,12 @@ const rawEnvSchema = z
   });
 
 export function parseEnv(rawEnv: Record<string, string | undefined>): EnvConfig {
-  const result = rawEnvSchema.safeParse(rawEnv);
+  // Node's process.env uses an exotic non-Object.prototype; copy into a plain record for Zod v4 z.record().
+  const normalizedInput =
+    typeof rawEnv === 'object' && rawEnv !== null && !Array.isArray(rawEnv)
+      ? { ...rawEnv }
+      : rawEnv;
+  const result = rawEnvSchema.safeParse(normalizedInput);
   if (!result.success) {
     const messages = result.error.issues.map((issue) => {
       const path = issue.path.length > 0 ? issue.path.join('.') : 'ENV';

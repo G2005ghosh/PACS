@@ -16,6 +16,10 @@ import {
   type SecurityRedisCommands,
   type SessionPolicyProvider,
 } from './modules/auth/index.js';
+import { createAnalyticsModule, type AnalyticsModule } from './modules/analytics/index.js';
+import { createAuditModule, type AuditModule } from './modules/audit/index.js';
+import { createMastersModule, type MastersModule } from './modules/masters/index.js';
+import { createUploadsModule, type UploadsModule } from './modules/uploads/index.js';
 import { createRbacModule, type RbacModule } from './modules/rbac/index.js';
 import type { RedisClientLike } from './redis/types.js';
 import { createHealthRouter, type HealthRouterDependencies } from './routes/health.routes.js';
@@ -33,6 +37,14 @@ export interface CreateAppDependencies extends HealthRouterDependencies {
   rolesRouter?: Router;
   permissionsRouter?: Router;
   usersRouter?: Router;
+  auditModule?: AuditModule;
+  auditRouter?: Router;
+  analyticsModule?: AnalyticsModule;
+  analyticsRouter?: Router;
+  mastersModule?: MastersModule;
+  mastersRouter?: Router;
+  uploadsModule?: UploadsModule;
+  uploadsRouter?: Router;
   notificationPort?: PasswordResetNotificationPort;
   sessionPolicyProvider?: SessionPolicyProvider;
 }
@@ -53,6 +65,14 @@ export function createApp(deps: CreateAppDependencies): Express {
     rolesRouter,
     permissionsRouter,
     usersRouter,
+    auditModule,
+    auditRouter,
+    analyticsModule,
+    analyticsRouter,
+    mastersModule,
+    mastersRouter,
+    uploadsModule,
+    uploadsRouter,
     notificationPort,
     sessionPolicyProvider,
   } = deps;
@@ -76,7 +96,15 @@ export function createApp(deps: CreateAppDependencies): Express {
   app.use(createRequestLoggerMiddleware(logger));
 
   // 6. Safe JSON, URL-encoded, and unsigned cookie parsers with size limits
-  app.use(express.json({ limit: env.REQUEST_BODY_LIMIT, strict: true }));
+  // Skip global JSON limit only for /api/v1/uploads which applies its own route-scoped 8mb parser.
+  const globalJsonParser = express.json({ limit: env.REQUEST_BODY_LIMIT, strict: true });
+  app.use((req, res, next) => {
+    if (req.path.startsWith('/api/v1/uploads')) {
+      next();
+      return;
+    }
+    globalJsonParser(req, res, next);
+  });
   app.use(express.urlencoded({ extended: false, limit: env.REQUEST_BODY_LIMIT }));
   app.use(cookieParser());
 
@@ -128,6 +156,65 @@ export function createApp(deps: CreateAppDependencies): Express {
           authenticate: resolvedAuthModule.authenticate,
           sessionRepository: resolvedAuthModule.sessionRepository,
           authAuditRepository: resolvedAuthModule.authAuditRepository,
+          passwordHasher: resolvedAuthModule.passwordHasher,
+        })
+      : undefined);
+
+  const resolvedAuditModule =
+    auditModule ??
+    (auditRouter === undefined &&
+    resolvedAuthModule !== undefined &&
+    resolvedRbacModule !== undefined
+      ? createAuditModule({
+          logger,
+          getDatabaseConnection: getDatabaseConnection ?? (() => null),
+          authenticate: resolvedAuthModule.authenticate,
+          requirePermission: resolvedRbacModule.requirePermission,
+          applyDataScope: resolvedRbacModule.applyDataScope,
+        })
+      : undefined);
+
+  const resolvedAnalyticsModule =
+    analyticsModule ??
+    (analyticsRouter === undefined &&
+    resolvedAuthModule !== undefined &&
+    resolvedRbacModule !== undefined
+      ? createAnalyticsModule({
+          logger,
+          getDatabaseConnection: getDatabaseConnection ?? (() => null),
+          authenticate: resolvedAuthModule.authenticate,
+          requirePermission: resolvedRbacModule.requirePermission,
+          applyDataScope: resolvedRbacModule.applyDataScope,
+        })
+      : undefined);
+
+  const resolvedMastersModule =
+    mastersModule ??
+    (mastersRouter === undefined &&
+    resolvedAuthModule !== undefined &&
+    resolvedRbacModule !== undefined
+      ? createMastersModule({
+          logger,
+          getDatabaseConnection: getDatabaseConnection ?? (() => null),
+          authAuditRepository: resolvedAuthModule.authAuditRepository,
+          authenticate: resolvedAuthModule.authenticate,
+          requirePermission: resolvedRbacModule.requirePermission,
+          applyDataScope: resolvedRbacModule.applyDataScope,
+        })
+      : undefined);
+
+  const resolvedUploadsModule =
+    uploadsModule ??
+    (uploadsRouter === undefined &&
+    resolvedAuthModule !== undefined &&
+    resolvedRbacModule !== undefined
+      ? createUploadsModule({
+          logger,
+          getDatabaseConnection: getDatabaseConnection ?? (() => null),
+          authAuditRepository: resolvedAuthModule.authAuditRepository,
+          authenticate: resolvedAuthModule.authenticate,
+          requirePermission: resolvedRbacModule.requirePermission,
+          applyDataScope: resolvedRbacModule.applyDataScope,
         })
       : undefined);
 
@@ -142,6 +229,18 @@ export function createApp(deps: CreateAppDependencies): Express {
       : {}),
     ...((usersRouter ?? resolvedRbacModule?.usersRouter) !== undefined
       ? { usersRouter: usersRouter ?? resolvedRbacModule?.usersRouter }
+      : {}),
+    ...((auditRouter ?? resolvedAuditModule?.auditRouter) !== undefined
+      ? { auditRouter: auditRouter ?? resolvedAuditModule?.auditRouter }
+      : {}),
+    ...((analyticsRouter ?? resolvedAnalyticsModule?.analyticsRouter) !== undefined
+      ? { analyticsRouter: analyticsRouter ?? resolvedAnalyticsModule?.analyticsRouter }
+      : {}),
+    ...((mastersRouter ?? resolvedMastersModule?.mastersRouter) !== undefined
+      ? { mastersRouter: mastersRouter ?? resolvedMastersModule?.mastersRouter }
+      : {}),
+    ...((uploadsRouter ?? resolvedUploadsModule?.uploadsRouter) !== undefined
+      ? { uploadsRouter: uploadsRouter ?? resolvedUploadsModule?.uploadsRouter }
       : {}),
   });
   app.use('/api/v1', apiV1Router);

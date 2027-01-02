@@ -62,7 +62,7 @@ export interface PasswordHasher {
   ): PasswordHistoryEntry[];
 }
 
-export function validatePasswordComplexity(password: string, loginId?: string): void {
+export function validatePasswordComplexity(password: string, _loginId?: string): void {
   const details: ErrorDetail[] = [];
 
   if (
@@ -76,51 +76,6 @@ export function validatePasswordComplexity(password: string, loginId?: string): 
     });
   }
 
-  if (!/[A-Z]/.test(password)) {
-    details.push({
-      field: 'newPassword',
-      path: 'newPassword',
-      message: 'Password must contain at least one uppercase letter',
-    });
-  }
-
-  if (!/[a-z]/.test(password)) {
-    details.push({
-      field: 'newPassword',
-      path: 'newPassword',
-      message: 'Password must contain at least one lowercase letter',
-    });
-  }
-
-  if (!/[0-9]/.test(password)) {
-    details.push({
-      field: 'newPassword',
-      path: 'newPassword',
-      message: 'Password must contain at least one digit',
-    });
-  }
-
-  if (!/[^A-Za-z0-9]/.test(password)) {
-    details.push({
-      field: 'newPassword',
-      path: 'newPassword',
-      message: 'Password must contain at least one special character',
-    });
-  }
-
-  const normalizedLogin = loginId?.trim().toLowerCase();
-  if (
-    normalizedLogin !== undefined &&
-    normalizedLogin.length > 0 &&
-    password.toLowerCase().includes(normalizedLogin)
-  ) {
-    details.push({
-      field: 'newPassword',
-      path: 'newPassword',
-      message: 'Password must not contain your login identifier',
-    });
-  }
-
   if (COMMON_WEAK_PASSWORDS.has(password.toLowerCase())) {
     details.push({
       field: 'newPassword',
@@ -130,11 +85,7 @@ export function validatePasswordComplexity(password: string, loginId?: string): 
   }
 
   if (details.length > 0) {
-    throw new ValidationError(
-      'Password does not meet security complexity requirements',
-      details,
-      422,
-    );
+    throw new ValidationError('Password does not meet security requirements', details, 422);
   }
 }
 

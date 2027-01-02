@@ -3,18 +3,22 @@ import { ErrorCode, ForbiddenError, UnauthorizedError } from '../../../shared/er
 import { sendSuccess } from '../../../shared/httpResponse.js';
 import { extractClientIp } from '../../auth/security/rateLimiter.js';
 import type { RbacAdminActorContext, RbacAdminService } from '../services/rbacAdmin.service.js';
+import type { UserManagementService } from '../services/userManagement.service.js';
 import type {
   CreateRoleBodyInput,
+  CreateUserBodyInput,
   ListPermissionsQueryInput,
   ListRolesQueryInput,
   ListUsersQueryInput,
   ObjectIdParamsInput,
   UpdateRoleBodyInput,
   UpdateUserRbacBodyInput,
+  UpdateUserStatusBodyInput,
 } from '../validators/rbac.schemas.js';
 
 export interface RbacControllerDeps {
   rbacAdminService: RbacAdminService;
+  userManagementService?: UserManagementService;
 }
 
 export interface RbacController {
@@ -25,7 +29,10 @@ export interface RbacController {
   updateRole(req: Request, res: Response): Promise<void>;
   listUsers(req: Request, res: Response): Promise<void>;
   getUserById(req: Request, res: Response): Promise<void>;
+  createUser(req: Request, res: Response): Promise<void>;
   updateUserRoleAndScope(req: Request, res: Response): Promise<void>;
+  updateUserStatus(req: Request, res: Response): Promise<void>;
+  deleteUser(req: Request, res: Response): Promise<void>;
 }
 
 function getRequestMetadata(req: Request): {
@@ -67,7 +74,7 @@ function setVersionETag(res: Response, version: number): void {
 }
 
 export function createRbacController(deps: RbacControllerDeps): RbacController {
-  const { rbacAdminService } = deps;
+  const { rbacAdminService, userManagementService } = deps;
 
   return {
     async listPermissions(req: Request, res: Response): Promise<void> {
@@ -139,6 +146,20 @@ export function createRbacController(deps: RbacControllerDeps): RbacController {
       sendSuccess(res, 200, { user }, ctx.requestContext.requestId);
     },
 
+    async createUser(req: Request, res: Response): Promise<void> {
+      const ctx = requireActorContext(req);
+      if (userManagementService === undefined) {
+        throw new ForbiddenError('User creation service is not configured', ErrorCode.FORBIDDEN);
+      }
+      const body = req.body as CreateUserBodyInput;
+      const user = await userManagementService.createUser({
+        ...ctx,
+        body,
+      });
+      setVersionETag(res, user.version);
+      sendSuccess(res, 201, { user }, ctx.requestContext.requestId);
+    },
+
     async updateUserRoleAndScope(req: Request, res: Response): Promise<void> {
       const ctx = requireActorContext(req);
       const params = req.params as unknown as ObjectIdParamsInput;
@@ -151,6 +172,37 @@ export function createRbacController(deps: RbacControllerDeps): RbacController {
       });
       setVersionETag(res, user.version);
       sendSuccess(res, 200, { user }, ctx.requestContext.requestId);
+    },
+
+    async updateUserStatus(req: Request, res: Response): Promise<void> {
+      const ctx = requireActorContext(req);
+      if (userManagementService === undefined) {
+        throw new ForbiddenError('User status service is not configured', ErrorCode.FORBIDDEN);
+      }
+      const params = req.params as unknown as ObjectIdParamsInput;
+      const body = req.body as UpdateUserStatusBodyInput;
+      const user = await userManagementService.updateUserStatus({
+        ...ctx,
+        targetUserId: params.id,
+        body,
+        ifMatchHeader: req.headers['if-match'],
+      });
+      setVersionETag(res, user.version);
+      sendSuccess(res, 200, { user }, ctx.requestContext.requestId);
+    },
+
+    async deleteUser(req: Request, res: Response): Promise<void> {
+      const ctx = requireActorContext(req);
+      if (userManagementService === undefined) {
+        throw new ForbiddenError('User deletion service is not configured', ErrorCode.FORBIDDEN);
+      }
+      const params = req.params as unknown as ObjectIdParamsInput;
+      const result = await userManagementService.deleteUser({
+        ...ctx,
+        targetUserId: params.id,
+        ifMatchHeader: req.headers['if-match'],
+      });
+      sendSuccess(res, 200, result, ctx.requestContext.requestId);
     },
   };
 }

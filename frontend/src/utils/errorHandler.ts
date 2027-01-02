@@ -15,7 +15,7 @@ const DISALLOWED_RETURN_PREFIXES = [
   '/states/',
 ];
 
-export function createCorrelationId(prefix = 'req-demo-500'): string {
+export function createCorrelationId(prefix = 'req-err'): string {
   const suffix = Math.random().toString(16).slice(2, 6);
   return `${prefix}-${suffix}`;
 }
@@ -153,7 +153,7 @@ export function mapHttpStatusToAppError(status: number, payload: HttpErrorPayloa
         code: payload.code || 'SESSION_EXPIRED',
         userMessage:
           payload.message ||
-          'Your demonstration session has expired or was revoked. Please sign in again to continue.',
+          'Your session has expired or was revoked. Please sign in again to continue.',
         recoveryAction: 'REAUTHENTICATE',
         requestId: payload.requestId,
         details: payload.details,
@@ -176,7 +176,7 @@ export function mapHttpStatusToAppError(status: number, payload: HttpErrorPayloa
         errorType: 'NOT_FOUND',
         code: payload.code || 'RESOURCE_NOT_FOUND',
         userMessage:
-          payload.message || 'The requested screen or demonstration record could not be located.',
+          payload.message || 'The requested screen or record could not be located.',
         recoveryAction: 'GO_DASHBOARD',
         requestId: payload.requestId,
         details: payload.details,

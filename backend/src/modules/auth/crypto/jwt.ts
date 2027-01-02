@@ -54,6 +54,13 @@ export interface JwtTokenService {
   verifyAccessToken(token: string): Promise<AuthTokenClaims>;
 }
 
+function normalizePem(rawKey: string): string {
+  return rawKey
+    .trim()
+    .replace(/\\r\\n/g, '\n')
+    .replace(/\\n/g, '\n');
+}
+
 async function importSigningKey(rawKey: string, alg: JwtAlgorithm): Promise<CryptoKey> {
   const trimmed = rawKey.trim();
   if (trimmed.startsWith('{')) {
@@ -64,7 +71,7 @@ async function importSigningKey(rawKey: string, alg: JwtAlgorithm): Promise<Cryp
     }
     return imported;
   }
-  return importPKCS8(trimmed, alg);
+  return importPKCS8(normalizePem(trimmed), alg);
 }
 
 async function importVerificationKey(rawKey: string, alg: JwtAlgorithm): Promise<CryptoKey> {
@@ -77,7 +84,7 @@ async function importVerificationKey(rawKey: string, alg: JwtAlgorithm): Promise
     }
     return imported;
   }
-  return importSPKI(trimmed, alg);
+  return importSPKI(normalizePem(trimmed), alg);
 }
 
 export function createJwtTokenService(env: JwtServiceEnv): JwtTokenService {

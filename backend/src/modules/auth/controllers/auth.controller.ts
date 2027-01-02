@@ -115,7 +115,7 @@ export function createAuthController(deps: AuthControllerDeps): AuthController {
       const result = await authService.login({
         loginId: body.loginId,
         password: body.password,
-        ...(body.roleCode !== undefined ? { roleCode: body.roleCode } : {}),
+        roleCode: body.roleCode,
         ipAddress,
         userAgent,
         requestId,

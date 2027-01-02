@@ -26,7 +26,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   static getDerivedStateFromError(): Partial<ErrorBoundaryState> {
     return {
       hasError: true,
-      requestId: createCorrelationId('req-demo-500'),
+      requestId: createCorrelationId('req-err'),
     };
   }
 
@@ -65,7 +65,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
       return this.props.children;
     }
 
-    const requestId = this.state.requestId || 'req-demo-500-safe';
+    const requestId = this.state.requestId || 'req-err-safe';
     return (
       <div className={this.props.tier === 'outer' ? 'auth-page' : ''}>
         <div className="card error-page-card" role="alert" aria-live="assertive">

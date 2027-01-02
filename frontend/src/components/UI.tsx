@@ -14,7 +14,7 @@ import {
   ArrowDown,
 } from 'lucide-react';
 import { useApp } from '../AppContext';
-import type { AuditStreamStatus } from '../types';
+import type { AuditStreamStatus, BackendConnectionState, ModuleApiStatus } from '../types';
 
 export const THEME_COLORS = {
   navy: '#17365C',
@@ -164,10 +164,10 @@ export const LiveStatusBadge: React.FC<{
   const text =
     label ??
     (status === 'LIVE'
-      ? 'LIVE · BROWSER-LOCAL BUS'
+      ? 'CONNECTED'
       : status === 'ERROR'
-        ? 'ERROR · STORAGE UNAVAILABLE'
-        : 'DISCONNECTED');
+        ? 'UNAVAILABLE'
+        : 'QUERY API PENDING');
   return (
     <span className={cls} role="status" aria-live="polite">
       <span className="live-dot" aria-hidden="true" />
@@ -176,12 +176,105 @@ export const LiveStatusBadge: React.FC<{
   );
 };
 
-export const DemoDataBanner: React.FC<{
-  label?: string;
-}> = ({ label = 'DEMO DATA — NOT LIVE GOVERNMENT DATA' }) => (
-  <span className="badge pending" title="Review-only prototype dataset">
-    {label}
-  </span>
+export const ModuleStatusBadge: React.FC<{
+  status: ModuleApiStatus;
+  title?: string;
+}> = ({ status, title }) => {
+  const variant =
+    status === 'LIVE'
+      ? 'success'
+      : status === 'UNAVAILABLE'
+        ? 'danger'
+        : status === 'EMPTY'
+          ? 'neutral'
+          : 'pending';
+  return (
+    <span className={`badge ${variant}`} title={title}>
+      {status}
+    </span>
+  );
+};
+
+export const BackendStatusBar: React.FC<{
+  health: BackendConnectionState;
+  isAuthenticated: boolean;
+  loginId?: string;
+  roleLabel?: string;
+  rightSlot?: React.ReactNode;
+}> = ({ health, isAuthenticated, loginId, roleLabel, rightSlot }) => {
+  const barClass =
+    health.status === 'degraded'
+      ? 'connection-status-bar degraded'
+      : health.status === 'offline'
+        ? 'connection-status-bar offline'
+        : 'connection-status-bar';
+
+  const dotClass =
+    health.status === 'ready'
+      ? 'status-dot ready'
+      : health.status === 'degraded'
+        ? 'status-dot degraded'
+        : health.status === 'offline'
+          ? 'status-dot offline'
+          : 'status-dot';
+
+  const healthText =
+    health.status === 'ready'
+      ? 'BACKEND CONNECTED · Atlas DB & Redis Ready'
+      : health.status === 'degraded'
+        ? 'BACKEND DEGRADED · Required Dependency Unavailable'
+        : health.status === 'offline'
+          ? 'BACKEND OFFLINE · API Unreachable'
+          : 'CHECKING BACKEND READINESS...';
+
+  const authText = isAuthenticated
+    ? `Authenticated (${loginId ?? 'session'}${roleLabel ? ` · ${roleLabel}` : ''})`
+    : 'Not Signed In';
+
+  return (
+    <div className={barClass} role="status" aria-live="polite">
+      <span>
+        <span className={dotClass} aria-hidden="true" />
+        <strong>{healthText}</strong> · {authText} · Business APIs Marked Individually
+      </span>
+      {rightSlot && <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>{rightSlot}</div>}
+    </div>
+  );
+};
+
+export const PendingApiModuleCard: React.FC<{
+  moduleName: string;
+  endpointHint: string;
+  description: string;
+  scopeSummary?: string;
+  extraNote?: string;
+}> = ({ moduleName, endpointHint, description, scopeSummary, extraNote }) => (
+  <div className="card">
+    <div className="card-header">
+      <div>
+        <h3 className="card-title">{moduleName}</h3>
+        <div style={{ fontSize: 12, color: 'var(--text-soft)', marginTop: 2 }}>
+          Target endpoint: <code>{endpointHint}</code>
+        </div>
+      </div>
+      <ModuleStatusBadge status="API PENDING" />
+    </div>
+    <Notice variant="info">
+      <div>
+        <strong>Backend API Implementation Pending:</strong> {description} No fabricated rows, KPIs, or charts are displayed while this backend route is pending implementation.
+      </div>
+    </Notice>
+    {(scopeSummary || extraNote) && (
+      <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5, color: 'var(--text-muted)' }}>
+        {scopeSummary && (
+          <div>
+            <strong>Authorized Scope:</strong> {scopeSummary}
+          </div>
+        )}
+        {extraNote && <div>{extraNote}</div>}
+      </div>
+    )}
+  </div>
 );
 
 export const Breadcrumbs: React.FC<{
@@ -353,7 +446,7 @@ export const ChartCard: React.FC<{
   badge?: string;
   height?: number;
   children: React.ReactNode;
-}> = ({ title, subtitle, badge = 'DEMO DATA', height = 240, children }) => (
+}> = ({ title, subtitle, badge, height = 240, children }) => (
   <div className="card">
     <div className="card-header">
       <div>
@@ -363,6 +456,34 @@ export const ChartCard: React.FC<{
       {badge && <Badge variant="neutral">{badge}</Badge>}
     </div>
     <div style={{ width: '100%', height }}>{children}</div>
+  </div>
+);
+
+export const PendingChartPlaceholder: React.FC<{
+  endpointHint: string;
+  message?: string;
+}> = ({ endpointHint, message = 'No live analytics data available yet. Chart will populate once the backend endpoint is implemented.' }) => (
+  <div
+    style={{
+      width: '100%',
+      height: '100%',
+      display: 'flex',
+      flexDirection: 'column',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      padding: 20,
+      textAlign: 'center',
+      borderRadius: 8,
+      border: '1px dashed var(--border)',
+      background: 'var(--surface-alt)',
+      color: 'var(--text-muted)',
+      fontSize: 12.5,
+    }}
+  >
+    <ModuleStatusBadge status="API PENDING" />
+    <span style={{ maxWidth: 340 }}>{message}</span>
+    <code style={{ fontSize: 11.5, color: 'var(--text-soft)' }}>{endpointHint}</code>
   </div>
 );
 

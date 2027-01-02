@@ -1,0 +1,219 @@
+import { Schema, type Connection, type Model, type Types } from 'mongoose';
+import { ErrorCode, ServiceUnavailableError } from '../../../shared/errors.js';
+import type { AuthConnectionProvider } from '../../auth/models/index.js';
+import { DistrictSchema, type DistrictRecord } from '../../masters/models/district.model.js';
+import { SocietySchema, type SocietyRecord } from '../../masters/models/society.model.js';
+import { PacsSchema, type PacsRecord } from '../../masters/models/pacs.model.js';
+import { DepartmentSchema, type DepartmentRecord } from '../../rbac/models/department.model.js';
+
+export const UPLOAD_ENTITY_TYPES = ['DISTRICTS', 'SOCIETIES', 'PACS', 'DEPARTMENTS'] as const;
+export type UploadEntityType = (typeof UPLOAD_ENTITY_TYPES)[number];
+
+export const UPLOAD_STATUSES = ['QUEUED', 'VALIDATING', 'COMPLETED', 'PARTIAL', 'FAILED'] as const;
+export type UploadStatus = (typeof UPLOAD_STATUSES)[number];
+
+export const ROW_VALIDATION_STATUSES = [
+  'VALID',
+  'REJECTED',
+  'DUPLICATE',
+  'FAILED',
+  'CORRECTED',
+] as const;
+export type RowValidationStatus = (typeof ROW_VALIDATION_STATUSES)[number];
+
+export const SCAN_STATUSES = ['PENDING', 'CLEAN', 'INFECTED'] as const;
+export type ScanStatus = (typeof SCAN_STATUSES)[number];
+
+export interface AttachmentRecord {
+  _id: Types.ObjectId;
+  storageKey: string;
+  originalName: string;
+  extension: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256: string;
+  module: string;
+  recordId: Types.ObjectId | null;
+  districtId: Types.ObjectId | null;
+  societyId: Types.ObjectId | null;
+  pacsId: Types.ObjectId | null;
+  uploadedBy: Types.ObjectId;
+  uploadedAt: Date;
+  scanStatus: ScanStatus;
+  isDeleted: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface DataUploadSummary {
+  totalRows: number;
+  validRows: number;
+  rejectedRows: number;
+  duplicateRows: number;
+  failedRows: number;
+}
+
+export interface DataUploadRecord {
+  _id: Types.ObjectId;
+  uploadRef: string;
+  entityType: UploadEntityType;
+  fileName: string;
+  fileFormat: 'CSV' | 'XLSX' | 'XLS' | 'PDF';
+  attachmentId: Types.ObjectId;
+  districtId: Types.ObjectId | null;
+  societyId: Types.ObjectId | null;
+  pacsId: Types.ObjectId | null;
+  uploadedBy: Types.ObjectId;
+  uploadedByLoginId: string;
+  uploadedAt: Date;
+  status: UploadStatus;
+  statusMessage: string | null;
+  summary: DataUploadSummary;
+  parentUploadId: Types.ObjectId | null;
+  isDeleted: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface UploadRowError {
+  field: string;
+  message: string;
+}
+
+export interface UploadRowRecord {
+  _id: Types.ObjectId;
+  uploadId: Types.ObjectId;
+  rowNumber: number;
+  keyIdentifier: string | null;
+  rawData: Record<string, string>;
+  validationStatus: RowValidationStatus;
+  errors: UploadRowError[];
+  duplicateOfId: Types.ObjectId | null;
+  districtId: Types.ObjectId | null;
+  societyId: Types.ObjectId | null;
+  pacsId: Types.ObjectId | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export const AttachmentSchema = new Schema<AttachmentRecord>(
+  {
+    storageKey: { type: String, required: true, trim: true },
+    originalName: { type: String, required: true, trim: true, maxlength: 255 },
+    extension: { type: String, required: true, trim: true, lowercase: true, maxlength: 16 },
+    mimeType: { type: String, required: true, trim: true, maxlength: 120 },
+    sizeBytes: { type: Number, required: true, min: 1 },
+    sha256: { type: String, required: true, trim: true, minlength: 64, maxlength: 64 },
+    module: { type: String, required: true, default: 'uploads', trim: true },
+    recordId: { type: Schema.Types.ObjectId, default: null },
+    districtId: { type: Schema.Types.ObjectId, default: null },
+    societyId: { type: Schema.Types.ObjectId, default: null },
+    pacsId: { type: Schema.Types.ObjectId, default: null },
+    uploadedBy: { type: Schema.Types.ObjectId, required: true },
+    uploadedAt: { type: Date, required: true },
+    scanStatus: { type: String, enum: SCAN_STATUSES, required: true, default: 'PENDING' },
+    isDeleted: { type: Boolean, default: false },
+  },
+  { collection: 'attachments', timestamps: true },
+);
+AttachmentSchema.index({ storageKey: 1 }, { unique: true });
+AttachmentSchema.index({ module: 1, recordId: 1 });
+
+const DataUploadSummarySchema = new Schema<DataUploadSummary>(
+  {
+    totalRows: { type: Number, required: true, default: 0, min: 0 },
+    validRows: { type: Number, required: true, default: 0, min: 0 },
+    rejectedRows: { type: Number, required: true, default: 0, min: 0 },
+    duplicateRows: { type: Number, required: true, default: 0, min: 0 },
+    failedRows: { type: Number, required: true, default: 0, min: 0 },
+  },
+  { _id: false },
+);
+
+export const DataUploadSchema = new Schema<DataUploadRecord>(
+  {
+    uploadRef: { type: String, required: true, trim: true },
+    entityType: { type: String, enum: UPLOAD_ENTITY_TYPES, required: true },
+    fileName: { type: String, required: true, trim: true, maxlength: 255 },
+    fileFormat: { type: String, enum: ['CSV', 'XLSX', 'XLS', 'PDF'], required: true },
+    attachmentId: { type: Schema.Types.ObjectId, required: true, ref: 'Attachment' },
+    districtId: { type: Schema.Types.ObjectId, default: null },
+    societyId: { type: Schema.Types.ObjectId, default: null },
+    pacsId: { type: Schema.Types.ObjectId, default: null },
+    uploadedBy: { type: Schema.Types.ObjectId, required: true },
+    uploadedByLoginId: { type: String, required: true, trim: true },
+    uploadedAt: { type: Date, required: true },
+    status: { type: String, enum: UPLOAD_STATUSES, required: true, default: 'QUEUED' },
+    statusMessage: { type: String, default: null, maxlength: 500 },
+    summary: { type: DataUploadSummarySchema, required: true },
+    parentUploadId: { type: Schema.Types.ObjectId, default: null },
+    isDeleted: { type: Boolean, default: false },
+  },
+  { collection: 'data_uploads', timestamps: true },
+);
+DataUploadSchema.index({ uploadRef: 1 }, { unique: true });
+DataUploadSchema.index({ districtId: 1, societyId: 1, pacsId: 1, uploadedAt: -1 });
+DataUploadSchema.index({ uploadedBy: 1, status: 1 });
+
+const UploadRowErrorSchema = new Schema<UploadRowError>(
+  {
+    field: { type: String, required: true, trim: true },
+    message: { type: String, required: true, trim: true },
+  },
+  { _id: false },
+);
+
+export const UploadRowSchema = new Schema<UploadRowRecord>(
+  {
+    uploadId: { type: Schema.Types.ObjectId, required: true, ref: 'DataUpload' },
+    rowNumber: { type: Number, required: true, min: 1 },
+    keyIdentifier: { type: String, default: null, trim: true },
+    rawData: { type: Schema.Types.Mixed, required: true, default: {} },
+    validationStatus: { type: String, enum: ROW_VALIDATION_STATUSES, required: true },
+    errors: { type: [UploadRowErrorSchema], required: true, default: [] },
+    duplicateOfId: { type: Schema.Types.ObjectId, default: null },
+    districtId: { type: Schema.Types.ObjectId, default: null },
+    societyId: { type: Schema.Types.ObjectId, default: null },
+    pacsId: { type: Schema.Types.ObjectId, default: null },
+  },
+  { collection: 'upload_rows', timestamps: true },
+);
+UploadRowSchema.index({ uploadId: 1, validationStatus: 1, rowNumber: 1 });
+
+export interface UploadsModels {
+  Attachment: Model<AttachmentRecord>;
+  DataUpload: Model<DataUploadRecord>;
+  UploadRow: Model<UploadRowRecord>;
+  District: Model<DistrictRecord>;
+  Society: Model<SocietyRecord>;
+  Pacs: Model<PacsRecord>;
+  Department: Model<DepartmentRecord>;
+}
+
+function getOrRegister<T>(connection: Connection, name: string, schema: Schema): Model<T> {
+  const existing = connection.models[name] as Model<T> | undefined;
+  if (existing !== undefined) {
+    return existing;
+  }
+  return connection.model(name, schema) as unknown as Model<T>;
+}
+
+export function requireUploadsModels(getConnection: AuthConnectionProvider): UploadsModels {
+  const conn = getConnection();
+  if (conn === null || conn.readyState !== 1) {
+    throw new ServiceUnavailableError(
+      'Database service is unavailable',
+      ErrorCode.SERVICE_UNAVAILABLE,
+    );
+  }
+  const c = conn as Connection;
+  return {
+    Attachment: getOrRegister<AttachmentRecord>(c, 'Attachment', AttachmentSchema),
+    DataUpload: getOrRegister<DataUploadRecord>(c, 'DataUpload', DataUploadSchema),
+    UploadRow: getOrRegister<UploadRowRecord>(c, 'UploadRow', UploadRowSchema),
+    District: getOrRegister<DistrictRecord>(c, 'District', DistrictSchema),
+    Society: getOrRegister<SocietyRecord>(c, 'Society', SocietySchema),
+    Pacs: getOrRegister<PacsRecord>(c, 'Pacs', PacsSchema),
+    Department: getOrRegister<DepartmentRecord>(c, 'Department', DepartmentSchema),
+  };
+}

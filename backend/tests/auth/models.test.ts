@@ -492,7 +492,7 @@ describe('auth/repositories (fail-closed DB outage, redaction, atomic rotation &
           replacedBySessionId: childId,
         },
       },
-      { new: true },
+      { returnDocument: 'after' },
     );
 
     // 2. Concurrent race: findOneAndUpdate returns null -> deletes orphaned child & revokes family

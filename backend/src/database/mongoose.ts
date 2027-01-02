@@ -1,4 +1,5 @@
 import mongoose, { type ConnectOptions } from 'mongoose';
+import { assertCanonicalMongoConfig } from '../config/env.js';
 import type { AppLogger } from '../config/logger.js';
 import type { EnvConfig } from '../types/env.js';
 import type { DependencyHealth } from '../types/health.js';
@@ -11,6 +12,7 @@ export interface DatabaseAdminLike {
 }
 
 export interface DatabaseHandleLike {
+  readonly databaseName?: string | undefined;
   admin(): DatabaseAdminLike;
 }
 
@@ -26,7 +28,10 @@ export interface DatabaseConnectionLike {
 export type DatabaseConnectionFactory = () => DatabaseConnectionLike;
 
 export interface DatabaseManagerOptions {
-  env: Pick<EnvConfig, 'MONGODB_URI' | 'NODE_ENV'>;
+  env: Pick<EnvConfig, 'MONGODB_URI' | 'NODE_ENV'> &
+    Partial<
+      Pick<EnvConfig, 'MONGODB_DATABASE_NAME' | 'MONGODB_EXPECTED_HOST' | 'MONGODB_AUTO_INDEX'>
+    >;
   logger: AppLogger;
   createConnection?: DatabaseConnectionFactory;
   healthPingTimeoutMs?: number;
@@ -40,15 +45,24 @@ export interface DatabaseManager {
   getConnectOptions(): ConnectOptions;
 }
 
-export function buildMongooseConnectOptions(env: Pick<EnvConfig, 'NODE_ENV'>): ConnectOptions {
-  return {
+export function buildMongooseConnectOptions(
+  env: Pick<EnvConfig, 'NODE_ENV'> &
+    Partial<Pick<EnvConfig, 'MONGODB_DATABASE_NAME' | 'MONGODB_AUTO_INDEX'>>,
+): ConnectOptions {
+  const options: ConnectOptions = {
     serverSelectionTimeoutMS: 5000,
     connectTimeoutMS: 5000,
     socketTimeoutMS: 45000,
     maxPoolSize: 10,
     minPoolSize: 0,
-    autoIndex: env.NODE_ENV !== 'production',
+    autoIndex: env.MONGODB_AUTO_INDEX ?? env.NODE_ENV !== 'production',
   };
+
+  if (env.MONGODB_DATABASE_NAME !== undefined) {
+    options.dbName = env.MONGODB_DATABASE_NAME;
+  }
+
+  return options;
 }
 
 async function runWithTimeout<T>(
@@ -127,12 +141,40 @@ export function createDatabaseManager(options: DatabaseManagerOptions): Database
     }
 
     connectPromise = (async () => {
+      try {
+        assertCanonicalMongoConfig({
+          MONGODB_URI: env.MONGODB_URI,
+          MONGODB_DATABASE_NAME: env.MONGODB_DATABASE_NAME,
+          MONGODB_EXPECTED_HOST: env.MONGODB_EXPECTED_HOST,
+        });
+      } catch (err) {
+        lastState = 'down';
+        logger.error(
+          {
+            err: sanitizeErrorForLog(err),
+            target: redactedTarget,
+          },
+          'Invalid MongoDB configuration',
+        );
+        const safeMessage =
+          err instanceof Error ? redactSecretsInText(err.message) : 'Invalid MongoDB configuration';
+        throw new Error(safeMessage || 'Invalid MongoDB configuration');
+      }
+
       const conn = createConnection();
       attachListeners(conn);
       connection = conn;
 
       try {
         await conn.openUri(env.MONGODB_URI, connectOptions);
+        if (env.MONGODB_DATABASE_NAME !== undefined) {
+          const actualDatabaseName = conn.db?.databaseName;
+          if (actualDatabaseName !== env.MONGODB_DATABASE_NAME) {
+            throw new Error(
+              `MongoDB connected to unexpected database "${actualDatabaseName ?? 'unknown'}" instead of "${env.MONGODB_DATABASE_NAME}"`,
+            );
+          }
+        }
         lastState = conn.readyState === 1 ? 'up' : 'down';
       } catch (err) {
         lastState = 'down';

@@ -128,7 +128,7 @@ export function createUserRepository(getConnection: AuthConnectionProvider): Use
             version: 1,
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       ).exec();
     },
 
@@ -146,7 +146,7 @@ export function createUserRepository(getConnection: AuthConnectionProvider): Use
             version: 1,
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       ).exec();
 
       return updated?.tokenVersion ?? null;

@@ -217,7 +217,7 @@ export function createRoleRepository(getConnection: RbacConnectionProvider): Rol
           $inc: { version: 1 },
         },
         {
-          new: true,
+          returnDocument: 'after',
           runValidators: true,
           ...(input.session !== undefined ? { session: input.session } : {}),
         },
@@ -272,7 +272,7 @@ export function createRoleRepository(getConnection: RbacConnectionProvider): Rol
             },
             $inc: { version: 1 },
           },
-          { new: true, runValidators: true },
+          { returnDocument: 'after', runValidators: true },
         ).exec();
 
         return {

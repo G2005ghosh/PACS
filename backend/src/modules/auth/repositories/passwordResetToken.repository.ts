@@ -106,7 +106,7 @@ export function createPasswordResetTokenRepository(
             usedAt: now,
           },
         },
-        { new: true },
+        { returnDocument: 'after' },
       ).exec();
     },
   };

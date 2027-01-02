@@ -650,12 +650,14 @@ async function createChallengerAppHarness() {
   async function loginAs(loginId: string): Promise<string> {
     const csrfRes = await request(app).get('/api/v1/auth/csrf').expect(200);
     const csrfToken = csrfRes.body.data.csrfToken as string;
+    const found = await UserModel.findOne({ loginId: loginId.trim().toLowerCase() }).exec();
+    const roleCode = found?.roleCode ?? 'CENTRAL_ADMIN';
     const loginRes = await request(app)
       .post('/api/v1/auth/login')
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [`csrf_token=${csrfToken}`])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId, password: TEST_PASS })
+      .send({ loginId, password: TEST_PASS, roleCode })
       .expect(200);
     return loginRes.body.data.accessToken as string;
   }

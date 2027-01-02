@@ -9,7 +9,12 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { parseEnv } from '../src/config/env.js';
+import {
+  assertCanonicalMongoConfig,
+  loadEnv,
+  parseEnv,
+  parseMongoTarget,
+} from '../src/config/env.js';
 import {
   buildCorsOptions,
   buildHelmetOptions,
@@ -478,6 +483,8 @@ describe('.env.example placeholder & key verification', () => {
       'LOG_LEVEL',
       'LOG_PRETTY',
       'MONGODB_URI',
+      'MONGODB_DATABASE_NAME',
+      'MONGODB_EXPECTED_HOST',
       'REDIS_QUEUE_URL',
       'REDIS_SECURITY_URL',
       'REDIS_TLS_ENABLED',
@@ -517,6 +524,287 @@ describe('.env.example placeholder & key verification', () => {
     // Validated by parseEnv as a development template
     const parsed = parseEnv(envMap);
     expect(parsed.NODE_ENV).toBe('development');
+    expect(parsed.MONGODB_DATABASE_NAME).toBe('bfms_pacs_dev');
+    expect(parsed.MONGODB_EXPECTED_HOST).toBeUndefined();
+  });
+});
+
+describe('R4 canonical MongoDB configuration contracts', () => {
+  it('parseMongoTarget parses single-host, SRV, seedlist, and optional DB names while rejecting malformed targets', () => {
+    expect(parseMongoTarget('mongodb://localhost:27017/bfms_pacs_dev')).toEqual({
+      protocol: 'mongodb:',
+      hosts: ['localhost'],
+      databaseName: 'bfms_pacs_dev',
+    });
+
+    expect(
+      parseMongoTarget('mongodb+srv://user:secret@Cluster0.UUQ1ZX3.mongodb.net/bfms_pacs_dev/'),
+    ).toEqual({
+      protocol: 'mongodb+srv:',
+      hosts: ['cluster0.uuq1zx3.mongodb.net'],
+      databaseName: 'bfms_pacs_dev',
+    });
+
+    expect(parseMongoTarget('mongodb://host1,host2:27017/?replicaSet=rs0')).toEqual({
+      protocol: 'mongodb:',
+      hosts: ['host1', 'host2'],
+      databaseName: undefined,
+    });
+
+    expect(() => parseMongoTarget('https://cluster0.example.net/bfms_pacs_dev')).toThrow(
+      /allowed scheme/,
+    );
+    expect(() =>
+      parseMongoTarget('mongodb+srv://a.example.net,b.example.net/bfms_pacs_dev'),
+    ).toThrow(/single SRV hostname/);
+    expect(() => parseMongoTarget('mongodb://localhost:27017/a/b')).toThrow(
+      /single database name segment/,
+    );
+    expect(() => parseMongoTarget('mongodb://localhost:27017/bad.db$name')).toThrow(
+      /database name must match/,
+    );
+  });
+
+  it.each([
+    [
+      'empty URI DB path when MONGODB_DATABASE_NAME is omitted',
+      { MONGODB_URI: 'mongodb://localhost:27017', MONGODB_DATABASE_NAME: undefined },
+      /MONGODB_DATABASE_NAME must be configured/,
+    ],
+    [
+      'trailing-slash-only URI DB path when MONGODB_DATABASE_NAME is omitted',
+      { MONGODB_URI: 'mongodb+srv://cluster0.uuq1zx3.mongodb.net/?retryWrites=true' },
+      /MONGODB_DATABASE_NAME must be configured/,
+    ],
+    [
+      'multi-segment URI path (/a/b)',
+      { MONGODB_URI: 'mongodb://localhost:27017/a/b', MONGODB_DATABASE_NAME: undefined },
+      /single database name segment/,
+    ],
+    [
+      'invalid URI DB name characters',
+      { MONGODB_URI: 'mongodb://localhost:27017/invalid.db', MONGODB_DATABASE_NAME: undefined },
+      /database name must match/,
+    ],
+    [
+      'invalid MONGODB_DATABASE_NAME characters',
+      { MONGODB_URI: 'mongodb://localhost:27017', MONGODB_DATABASE_NAME: 'bad$db' },
+      /MONGODB_DATABASE_NAME must match/,
+    ],
+    [
+      'MONGODB_DATABASE_NAME mismatch against URI path DB',
+      {
+        MONGODB_URI: 'mongodb+srv://cluster0.uuq1zx3.mongodb.net/pacs',
+        MONGODB_DATABASE_NAME: 'bfms_pacs_dev',
+      },
+      /must match MONGODB_URI database/,
+    ],
+  ])(
+    'rejects invalid Mongo DB target (%s) in parseEnv and assertCanonicalMongoConfig',
+    (_label, overrides, pattern) => {
+      const raw = makeValidDevEnv(overrides);
+      expect(() => parseEnv(raw)).toThrow(pattern);
+      expect(() =>
+        assertCanonicalMongoConfig({
+          MONGODB_URI: raw['MONGODB_URI'] ?? '',
+          MONGODB_DATABASE_NAME: raw['MONGODB_DATABASE_NAME'],
+          MONGODB_EXPECTED_HOST: raw['MONGODB_EXPECTED_HOST'],
+        }),
+      ).toThrow(pattern);
+    },
+  );
+
+  it('accepts matching MONGODB_DATABASE_NAME + URI path DB or MONGODB_DATABASE_NAME with empty URI path', () => {
+    const matching = parseEnv(
+      makeValidDevEnv({
+        MONGODB_URI: 'mongodb+srv://cluster0.uuq1zx3.mongodb.net/bfms_pacs_dev?retryWrites=true',
+        MONGODB_DATABASE_NAME: 'bfms_pacs_dev',
+      }),
+    );
+    expect(matching.MONGODB_DATABASE_NAME).toBe('bfms_pacs_dev');
+
+    const emptyPath = parseEnv(
+      makeValidDevEnv({
+        MONGODB_URI: 'mongodb+srv://cluster0.uuq1zx3.mongodb.net/?retryWrites=true',
+        MONGODB_DATABASE_NAME: 'bfms_pacs_dev',
+      }),
+    );
+    expect(emptyPath.MONGODB_DATABASE_NAME).toBe('bfms_pacs_dev');
+
+    expect(
+      assertCanonicalMongoConfig({
+        MONGODB_URI: 'mongodb+srv://cluster0.uuq1zx3.mongodb.net/',
+        MONGODB_DATABASE_NAME: 'bfms_pacs_dev',
+      }),
+    ).toEqual({
+      protocol: 'mongodb+srv:',
+      hosts: ['cluster0.uuq1zx3.mongodb.net'],
+      databaseName: 'bfms_pacs_dev',
+      expectedHost: undefined,
+    });
+  });
+
+  it.each([
+    [
+      'missing MONGODB_DATABASE_NAME when MONGODB_EXPECTED_HOST is set',
+      {
+        MONGODB_URI: 'mongodb+srv://cluster0.uuq1zx3.mongodb.net/bfms_pacs_dev',
+        MONGODB_DATABASE_NAME: undefined,
+        MONGODB_EXPECTED_HOST: 'cluster0.uuq1zx3.mongodb.net',
+      },
+      /MONGODB_DATABASE_NAME is required/,
+    ],
+    [
+      'mismatched URI host',
+      {
+        MONGODB_URI: 'mongodb+srv://other-cluster.uuq1zx3.mongodb.net/bfms_pacs_dev',
+        MONGODB_DATABASE_NAME: 'bfms_pacs_dev',
+        MONGODB_EXPECTED_HOST: 'cluster0.uuq1zx3.mongodb.net',
+      },
+      /does not match MONGODB_EXPECTED_HOST/,
+    ],
+    [
+      'multi-host seedlist containing unexpected host',
+      {
+        MONGODB_URI: 'mongodb://cluster0.uuq1zx3.mongodb.net,rogue.example.net:27017/bfms_pacs_dev',
+        MONGODB_DATABASE_NAME: 'bfms_pacs_dev',
+        MONGODB_EXPECTED_HOST: 'cluster0.uuq1zx3.mongodb.net',
+      },
+      /does not match MONGODB_EXPECTED_HOST/,
+    ],
+    [
+      'localhost in MONGODB_URI when MONGODB_EXPECTED_HOST is set',
+      {
+        MONGODB_URI: 'mongodb://localhost:27017/bfms_pacs_dev',
+        MONGODB_DATABASE_NAME: 'bfms_pacs_dev',
+        MONGODB_EXPECTED_HOST: 'cluster0.uuq1zx3.mongodb.net',
+      },
+      /must not target local or loopback hosts/,
+    ],
+    [
+      '127.0.0.1 in MONGODB_URI when MONGODB_EXPECTED_HOST is set',
+      {
+        MONGODB_URI: 'mongodb://127.0.0.1:27018/bfms_pacs_dev',
+        MONGODB_DATABASE_NAME: 'bfms_pacs_dev',
+        MONGODB_EXPECTED_HOST: 'cluster0.uuq1zx3.mongodb.net',
+      },
+      /must not target local or loopback hosts/,
+    ],
+    [
+      '::1 in MONGODB_URI when MONGODB_EXPECTED_HOST is set',
+      {
+        MONGODB_URI: 'mongodb://[::1]:27017/bfms_pacs_dev',
+        MONGODB_DATABASE_NAME: 'bfms_pacs_dev',
+        MONGODB_EXPECTED_HOST: 'cluster0.uuq1zx3.mongodb.net',
+      },
+      /must not target local or loopback hosts/,
+    ],
+    [
+      'localhost in MONGODB_EXPECTED_HOST',
+      {
+        MONGODB_URI: 'mongodb+srv://cluster0.uuq1zx3.mongodb.net/bfms_pacs_dev',
+        MONGODB_DATABASE_NAME: 'bfms_pacs_dev',
+        MONGODB_EXPECTED_HOST: 'localhost',
+      },
+      /MONGODB_EXPECTED_HOST must not be a local or loopback host/,
+    ],
+    [
+      '127.0.0.1 in MONGODB_EXPECTED_HOST',
+      {
+        MONGODB_URI: 'mongodb+srv://cluster0.uuq1zx3.mongodb.net/bfms_pacs_dev',
+        MONGODB_DATABASE_NAME: 'bfms_pacs_dev',
+        MONGODB_EXPECTED_HOST: '127.0.0.1',
+      },
+      /MONGODB_EXPECTED_HOST must not be a local or loopback host/,
+    ],
+    [
+      '::1 in MONGODB_EXPECTED_HOST',
+      {
+        MONGODB_URI: 'mongodb+srv://cluster0.uuq1zx3.mongodb.net/bfms_pacs_dev',
+        MONGODB_DATABASE_NAME: 'bfms_pacs_dev',
+        MONGODB_EXPECTED_HOST: '::1',
+      },
+      /MONGODB_EXPECTED_HOST must not be a local or loopback host/,
+    ],
+    [
+      '[::1] in MONGODB_EXPECTED_HOST',
+      {
+        MONGODB_URI: 'mongodb+srv://cluster0.uuq1zx3.mongodb.net/bfms_pacs_dev',
+        MONGODB_DATABASE_NAME: 'bfms_pacs_dev',
+        MONGODB_EXPECTED_HOST: '[::1]',
+      },
+      /MONGODB_EXPECTED_HOST must not be a local or loopback host/,
+    ],
+  ])('enforces MONGODB_EXPECTED_HOST validation (%s)', (_label, overrides, pattern) => {
+    const raw = makeValidDevEnv(overrides);
+    expect(() => parseEnv(raw)).toThrow(pattern);
+    expect(() =>
+      assertCanonicalMongoConfig({
+        MONGODB_URI: raw['MONGODB_URI'] ?? '',
+        MONGODB_DATABASE_NAME: raw['MONGODB_DATABASE_NAME'],
+        MONGODB_EXPECTED_HOST: raw['MONGODB_EXPECTED_HOST'],
+      }),
+    ).toThrow(pattern);
+  });
+
+  it('accepts case-insensitive exact Atlas SRV host match', () => {
+    const parsed = parseEnv(
+      makeValidDevEnv({
+        MONGODB_URI:
+          'mongodb+srv://runtime_user:Pass123@Cluster0.UUQ1ZX3.MongoDB.Net/bfms_pacs_dev?retryWrites=true',
+        MONGODB_DATABASE_NAME: 'bfms_pacs_dev',
+        MONGODB_EXPECTED_HOST: 'cluster0.uuq1zx3.mongodb.net',
+      }),
+    );
+
+    expect(parsed.MONGODB_DATABASE_NAME).toBe('bfms_pacs_dev');
+    expect(parsed.MONGODB_EXPECTED_HOST).toBe('cluster0.uuq1zx3.mongodb.net');
+
+    expect(
+      assertCanonicalMongoConfig({
+        MONGODB_URI:
+          'mongodb+srv://runtime_user:Pass123@CLUSTER0.UUQ1ZX3.MONGODB.NET/bfms_pacs_dev',
+        MONGODB_DATABASE_NAME: 'bfms_pacs_dev',
+        MONGODB_EXPECTED_HOST: 'Cluster0.uuq1zx3.mongodb.net',
+      }),
+    ).toEqual({
+      protocol: 'mongodb+srv:',
+      hosts: ['cluster0.uuq1zx3.mongodb.net'],
+      databaseName: 'bfms_pacs_dev',
+      expectedHost: 'cluster0.uuq1zx3.mongodb.net',
+    });
+  });
+
+  it('never leaks URI passwords in parseEnv, parseMongoTarget, or assertCanonicalMongoConfig errors', () => {
+    const secretPass = 'CANONICAL_MONGO_SECRET_PASS_777';
+    const cases: Array<() => unknown> = [
+      () =>
+        parseEnv(
+          makeValidDevEnv({
+            MONGODB_URI: `mongodb+srv://atlasUser:${secretPass}@wrong.uuq1zx3.mongodb.net/pacs`,
+            MONGODB_DATABASE_NAME: 'bfms_pacs_dev',
+            MONGODB_EXPECTED_HOST: 'cluster0.uuq1zx3.mongodb.net',
+          }),
+        ),
+      () =>
+        assertCanonicalMongoConfig({
+          MONGODB_URI: `mongodb+srv://atlasUser:${secretPass}@localhost/pacs`,
+          MONGODB_DATABASE_NAME: 'bfms_pacs_dev',
+          MONGODB_EXPECTED_HOST: 'cluster0.uuq1zx3.mongodb.net',
+        }),
+      () => parseMongoTarget(`mongodb://atlasUser:${secretPass}@localhost:27017/a/b`),
+    ];
+
+    for (const run of cases) {
+      let caught: Error | undefined;
+      try {
+        run();
+      } catch (err) {
+        caught = err as Error;
+      }
+      expect(caught).toBeInstanceOf(Error);
+      expect(caught?.message).not.toContain(secretPass);
+    }
   });
 });
 
@@ -637,5 +925,40 @@ describe('redaction & CORS / security helpers', () => {
     });
     expect(JSON.stringify(summary)).not.toContain('a'.repeat(32));
     expect(JSON.stringify(summary)).not.toContain('b'.repeat(32));
+  });
+
+  it('accepts Node process.env via loadEnv() and parseEnv() under Zod v4', () => {
+    const saved = {
+      NODE_ENV: process.env['NODE_ENV'],
+      MONGODB_URI: process.env['MONGODB_URI'],
+      REDIS_QUEUE_URL: process.env['REDIS_QUEUE_URL'],
+      REDIS_SECURITY_URL: process.env['REDIS_SECURITY_URL'],
+    };
+
+    try {
+      process.env['NODE_ENV'] = 'development';
+      process.env['MONGODB_URI'] = 'mongodb://127.0.0.1:27017/bfms_pacs_env_test';
+      process.env['REDIS_QUEUE_URL'] = 'redis://127.0.0.1:6379';
+      process.env['REDIS_SECURITY_URL'] = 'redis://127.0.0.1:6380';
+
+      const parsed = loadEnv();
+      expect(parsed.NODE_ENV).toBe('development');
+      expect(parsed.MONGODB_URI).toBe('mongodb://127.0.0.1:27017/bfms_pacs_env_test');
+      expect(parseEnv(process.env).REDIS_SECURITY_URL).toBe('redis://127.0.0.1:6380');
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) {
+          delete process.env[key];
+        } else {
+          process.env[key] = value;
+        }
+      }
+    }
+  });
+
+  it('still rejects invalid non-object inputs to parseEnv()', () => {
+    expect(() => parseEnv(null as never)).toThrow(/Invalid environment configuration/);
+    expect(() => parseEnv([] as never)).toThrow(/Invalid environment configuration/);
+    expect(() => parseEnv('invalid' as never)).toThrow(/Invalid environment configuration/);
   });
 });

@@ -1,484 +1,530 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  BarChart,
   Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Legend,
+  Line,
+  LineChart,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
   XAxis,
   YAxis,
-  Tooltip,
-  ResponsiveContainer,
-  CartesianGrid,
-  Legend,
 } from 'recharts';
 import {
-  ShieldCheck,
-  Users,
-  ShieldAlert,
-  ScrollText,
-  Settings,
-  Building2,
+  Database,
   Eye,
   KeyRound,
   Lock,
-  Clock,
+  RefreshCw,
+  ScrollText,
+  Server,
+  Settings,
+  ShieldAlert,
+  ShieldCheck,
+  Users,
 } from 'lucide-react';
 import { useApp } from '../../AppContext';
-import { DEMO_DEPARTMENTS, DEMO_DISTRICTS, DEMO_SOCIETIES } from '../../data/demoData';
-import { inferAuditEventType } from '../../services/auditService';
-import { formatAuditTimestampDisplay, type TimestampStatus } from '../../utils/dateTime';
+import { ApiClientError } from '../../services/apiClient';
+import { analyticsApi, type AnalyticsOverviewDto } from '../../services/analyticsApi';
+import {
+  auditApi,
+  type BackendAuditAnalyticsDto,
+  type BackendAuditLogDto,
+  type BackendAuditSummaryDto,
+} from '../../services/auditApi';
+import {
+  rbacApi,
+  type BackendPermissionDto,
+  type BackendRoleDto,
+} from '../../services/rbacApi';
+import { formatAuditTimestampDisplay } from '../../utils/dateTime';
 import {
   Badge,
   ChartCard,
-  DemoDataBanner,
   EmptyState,
   KpiCard,
   LiveStatusBadge,
+  ModuleStatusBadge,
   Notice,
   PageHeader,
-  PaginationBar,
-  PendingTag,
+  SkeletonBlock,
   statusVariant,
   useChartTheme,
 } from '../../components/UI';
 
-const PAGE_SIZE = 5;
-
-function timestampBadgeVariant(
-  status: TimestampStatus,
-): 'success' | 'neutral' | 'warning' | 'danger' {
-  switch (status) {
-    case 'CANONICAL':
-      return 'success';
-    case 'LEGACY_LOCAL':
-      return 'neutral';
-    case 'MISSING':
-      return 'warning';
-    case 'INVALID':
-      return 'danger';
-  }
-}
+const WINDOW_OPTIONS = [7, 14, 30, 90] as const;
 
 export const AdminControlCenterPage: React.FC = () => {
   const {
-    users,
-    auditLogs,
-    auditStreamStatus,
+    session,
+    authUser,
+    backendHealth,
+    refreshBackendHealth,
     sessionTimeoutMinutes,
     reportingPeriod,
   } = useApp();
   const navigate = useNavigate();
   const chart = useChartTheme();
-  const [activityPage, setActivityPage] = useState(1);
 
-  const activeUsers = users.filter((u) => u.status === 'ACTIVE').length;
-  const inactiveUsers = users.length - activeUsers;
-  const securityAlerts = useMemo(
-    () => auditLogs.filter((l) => l.outcome === 'DENIED' || l.outcome === 'FAILED'),
-    [auditLogs],
-  );
+  const [days, setDays] = useState<number>(14);
+  const [overview, setOverview] = useState<AnalyticsOverviewDto | null>(null);
+  const [auditAnalytics, setAuditAnalytics] = useState<BackendAuditAnalyticsDto | null>(null);
+  const [auditSummary, setAuditSummary] = useState<BackendAuditSummaryDto | null>(null);
+  const [recentAudits, setRecentAudits] = useState<BackendAuditLogDto[]>([]);
+  const [roles, setRoles] = useState<BackendRoleDto[]>([]);
+  const [permissions, setPermissions] = useState<BackendPermissionDto[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const roleDist = useMemo(() => {
-    const map: Record<string, number> = {};
-    users.forEach((u) => {
-      map[u.role] = (map[u.role] || 0) + 1;
-    });
-    return Object.entries(map).map(([role, count]) => ({
-      role: role.replace('Administrator', 'Admin'),
-      count,
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const [overviewRes, auditAnalyticsRes, auditSummaryRes, auditListRes, rolesRes, permsRes] =
+        await Promise.all([
+          analyticsApi.getOverview({ days }),
+          auditApi.getAnalytics({ days }),
+          auditApi.getSummary(),
+          auditApi.listAuditLogs({ page: 1, limit: 8 }),
+          rbacApi.listRoles({ page: 1, limit: 50 }),
+          rbacApi.listPermissions(),
+        ]);
+      setOverview(overviewRes);
+      setAuditAnalytics(auditAnalyticsRes);
+      setAuditSummary(auditSummaryRes);
+      setRecentAudits(auditListRes.logs);
+      setRoles(rolesRes.roles);
+      setPermissions(permsRes);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Unable to load live governance analytics from backend.',
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [days]);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  const sessionPieData = useMemo(() => {
+    if (!overview) return [];
+    return [
+      { name: 'Active', value: overview.sessions.activeSessions, color: chart.primary },
+      { name: 'Revoked', value: overview.sessions.revokedSessions, color: chart.danger },
+      { name: 'Expired', value: overview.sessions.expiredSessions, color: chart.neutral },
+    ].filter((d) => d.value > 0);
+  }, [overview, chart.primary, chart.danger, chart.neutral]);
+
+  const deniedChartData = useMemo(() => {
+    if (!auditAnalytics) return [];
+    return auditAnalytics.deniedByModuleAction.map((d) => ({
+      label: `${d.module}:${d.action}`,
+      count: d.count,
     }));
-  }, [users]);
-
-  const totalPages = Math.max(1, Math.ceil(auditLogs.length / PAGE_SIZE));
-  const safePage = Math.min(activityPage, totalPages);
-
-  const pagedLogs = useMemo(() => {
-    const start = (safePage - 1) * PAGE_SIZE;
-    return auditLogs.slice(start, start + PAGE_SIZE);
-  }, [auditLogs, safePage]);
+  }, [auditAnalytics]);
 
   const configChecks = [
     {
-      label: 'Session Inactivity Timeout',
-      value: `${sessionTimeoutMinutes} min inactivity (configurable in Settings)`,
+      label: 'Database Readiness',
+      value: backendHealth.database === 'up' ? 'Connected (MongoDB Atlas)' : 'Unavailable / Checking',
+      status: backendHealth.database === 'up' ? 'ACTIVE' : 'UNAVAILABLE',
+    },
+    {
+      label: 'Security Redis (Rate Limit & Cache)',
+      value: backendHealth.redisSecurity === 'up' ? 'Connected' : 'Unavailable / Checking',
+      status: backendHealth.redisSecurity === 'up' ? 'ACTIVE' : 'UNAVAILABLE',
+    },
+    {
+      label: 'Queue Redis (BullMQ)',
+      value: backendHealth.redisQueue === 'up' ? 'Connected' : 'Unavailable / Checking',
+      status: backendHealth.redisQueue === 'up' ? 'ACTIVE' : 'UNAVAILABLE',
+    },
+    {
+      label: 'Session Inactivity Timeout (Client)',
+      value: `${sessionTimeoutMinutes} min inactivity`,
       status: 'CONFIGURED',
     },
     {
-      label: 'Active Reporting Period (FR-084)',
+      label: 'Active Reporting Period (Display)',
       value: reportingPeriod,
       status: 'CONFIGURED',
-    },
-    {
-      label: 'Append-Only Audit DB Role (SEC-02)',
-      value: 'find + insert only (target prod)',
-      status: 'PLANNED',
-    },
-    {
-      label: 'Bank Account Encryption (SEC-01)',
-      value: 'AES-256-GCM + AAD (target prod)',
-      status: 'PLANNED',
-    },
-    {
-      label: 'Step-Up MFA for Sensitive Actions',
-      value: 'Policy awaiting UQ-10 approval',
-      status: 'PENDING',
-    },
-    {
-      label: 'MongoDB Atlas Production Tier',
-      value: 'Awaiting ADR-01 / ADR-02 sign-off',
-      status: 'PENDING',
     },
   ];
 
   return (
-    <>
+    <div>
       <PageHeader
         title="Admin Control Center"
-        subtitle="CENTRAL_ADMIN ONLY · Governance, RBAC, live security alerts & audit oversight"
+        subtitle="CENTRAL_ADMIN ONLY · Live MongoDB Atlas governance analytics, RBAC directory & security oversight"
         actions={
-          <>
-            <DemoDataBanner />
-            <LiveStatusBadge status={auditStreamStatus} />
-            <button type="button" className="btn btn-sm" onClick={() => navigate('/users')}>
-              <Users size={14} /> Manage Users
-            </button>
-            <button type="button" className="btn btn-sm" onClick={() => navigate('/settings')}>
-              <Settings size={14} /> Settings &amp; Masters
-            </button>
-            <button type="button" className="btn btn-sm" onClick={() => navigate('/audit-logs')}>
-              <ScrollText size={14} /> Audit Logs
-            </button>
-            <button type="button" className="btn btn-sm btn-primary" onClick={() => navigate('/role-preview')}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <select
+              className="select"
+              value={days}
+              onChange={(e) => setDays(Number(e.target.value))}
+              aria-label="Analytics date window"
+            >
+              {WINDOW_OPTIONS.map((w) => (
+                <option key={w} value={w}>Last {w} days (IST)</option>
+              ))}
+            </select>
+            <ModuleStatusBadge status={loading ? 'EMPTY' : errorMsg ? 'UNAVAILABLE' : 'LIVE'} />
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => navigate('/role-preview')}
+            >
               <Eye size={14} /> Role Preview
             </button>
-          </>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                void refreshBackendHealth();
+                void loadData();
+              }}
+              disabled={loading}
+            >
+              <RefreshCw size={14} /> Refresh
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => navigate('/users')}
+            >
+              <Users size={14} /> Manage Users
+            </button>
+          </div>
         }
       />
 
-      <Notice variant="warning">
-        <strong>Prototype Security Boundary:</strong> Client-side route guards and confirmation modals are UX demonstrations only and are <strong>not</strong> production security controls. Production admin APIs require server-side Express RBAC, scope validation, CSRF, rate limiting, and step-up MFA (pending approved policy).
-      </Notice>
+      {errorMsg && (
+        <div style={{ marginBottom: 16 }}>
+          <Notice variant="danger">{errorMsg}</Notice>
+        </div>
+      )}
 
-      <div className="kpi-grid cols-5">
+      {/* 5-KPI Row */}
+      <div className="kpi-grid cols-5" style={{ marginBottom: 20 }}>
         <KpiCard
-          label="Total Users"
-          value={users.length}
-          meta={`${activeUsers} active · ${inactiveUsers} inactive/locked`}
+          label="Total Users (Live)"
+          value={loading ? '...' : overview ? overview.users.totalUsers : '—'}
+          meta={
+            overview
+              ? `${overview.users.activeUsers} active · ${overview.users.inactiveOrLockedUsers} inactive/locked`
+              : 'MongoDB Atlas aggregation'
+          }
           icon={<Users size={18} />}
-          accent={chart.teal}
           onClick={() => navigate('/users')}
         />
         <KpiCard
-          label="Security Alerts"
-          value={securityAlerts.length}
-          meta="Live denied / failed events"
+          label="Security Alerts (Live)"
+          value={loading ? '...' : auditSummary ? auditSummary.deniedOrFailedCount : '—'}
+          meta={auditSummary ? `${auditSummary.totalEvents} total audit events` : 'Audit summary'}
           icon={<ShieldAlert size={18} />}
-          accent={chart.danger}
           onClick={() => navigate('/audit-logs')}
         />
         <KpiCard
-          label="Master Entities"
-          value={DEMO_DISTRICTS.length + DEMO_SOCIETIES.length + DEMO_DEPARTMENTS.length}
-          meta={`${DEMO_DISTRICTS.length} dist · ${DEMO_SOCIETIES.length} soc · ${DEMO_DEPARTMENTS.length} dept`}
-          icon={<Building2 size={18} />}
-          accent={chart.emerald}
+          label="Official Roles"
+          value={loading ? '...' : roles.length}
+          meta="From /api/v1/roles"
+          icon={<ShieldCheck size={18} />}
           onClick={() => navigate('/settings')}
         />
         <KpiCard
-          label="Live Audit Events"
-          value={auditLogs.length}
-          meta="Browser-local read-only stream"
-          icon={<ScrollText size={18} />}
-          accent={chart.primary}
-          onClick={() => navigate('/audit-logs')}
+          label="Permissions"
+          value={loading ? '...' : permissions.length}
+          meta="From /api/v1/permissions"
+          icon={<KeyRound size={18} />}
         />
         <KpiCard
-          label="Session Policy"
-          value={`${sessionTimeoutMinutes}m`}
-          meta={`${reportingPeriod} · Default Deny RBAC`}
-          icon={<Clock size={18} />}
-          accent={chart.gold}
-          onClick={() => navigate('/settings')}
+          label="Active Sessions"
+          value={loading ? '...' : overview ? overview.sessions.activeSessions : '—'}
+          meta={overview ? `${overview.sessions.revokedSessions} revoked` : 'Live session store'}
+          icon={<Lock size={18} />}
+          onClick={() => navigate('/profile/security')}
         />
       </div>
 
-      <div className="grid-2">
-        <ChartCard title="User Distribution by Role" subtitle="Live demo directory" height={230}>
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={roleDist} layout="vertical" margin={{ left: 16 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke={chart.grid} horizontal={false} />
-              <XAxis type="number" allowDecimals={false} tick={{ fill: chart.axisText, fontSize: 12 }} />
-              <YAxis type="category" dataKey="role" width={125} tick={{ fill: chart.axisText, fontSize: 11.5 }} />
-              <Tooltip contentStyle={chart.tooltipStyle} />
-              <Bar dataKey="count" name="Accounts" fill={chart.emerald} radius={[0, 5, 5, 0]} isAnimationActive />
-            </BarChart>
-          </ResponsiveContainer>
-        </ChartCard>
-
-        <ChartCard title="Organizational Footprint" subtitle="Societies & PACS by District" height={230}>
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={DEMO_DISTRICTS}>
-              <CartesianGrid strokeDasharray="3 3" stroke={chart.grid} vertical={false} />
-              <XAxis dataKey="name" tick={{ fill: chart.axisText, fontSize: 12 }} />
-              <YAxis allowDecimals={false} tick={{ fill: chart.axisText, fontSize: 12 }} axisLine={false} tickLine={false} />
-              <Tooltip contentStyle={chart.tooltipStyle} />
-              <Legend wrapperStyle={{ fontSize: 12, color: chart.axisText }} />
-              <Bar dataKey="societies" name="Societies" fill={chart.primary} radius={[4, 4, 0, 0]} isAnimationActive />
-              <Bar dataKey="pacs" name="PACS" fill={chart.emerald} radius={[4, 4, 0, 0]} isAnimationActive />
-            </BarChart>
-          </ResponsiveContainer>
-        </ChartCard>
-      </div>
-
-      <div className="grid-2">
-        <div className="card">
-          <div className="card-header">
-            <h3 className="card-title">
-              <ShieldAlert size={15} style={{ verticalAlign: 'middle' }} /> Security Alerts &amp; Denied Attempts
-            </h3>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <LiveStatusBadge status={auditStreamStatus} label={auditStreamStatus} />
-              <button type="button" className="btn btn-sm" onClick={() => navigate('/audit-logs')}>
-                Open Audit Logs
-              </button>
-            </div>
-          </div>
-
-          {securityAlerts.length === 0 ? (
-            <EmptyState
-              title="No denied or failed security events yet"
-              description="Failed logins, 5x lockouts, and 403 access denials emitted in this browser session will stream here automatically."
-            />
+      {/* Row 1: Administration Analytics — Role Distribution & Session Summary */}
+      <div className="grid-2" style={{ marginBottom: 20 }}>
+        <ChartCard
+          title="Users by Official Role"
+          subtitle="Live aggregation from GET /api/v1/analytics/overview"
+          badge="LIVE"
+          height={240}
+        >
+          {loading ? (
+            <SkeletonBlock rows={5} />
+          ) : !overview || overview.users.byRole.length === 0 ? (
+            <EmptyState title="No user data" description="No active users found in scope." />
           ) : (
-            <>
-              <div className="table-wrap desktop-table-wrap">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Timestamp (IST)</th>
-                      <th>Actor</th>
-                      <th>Action</th>
-                      <th>Ref</th>
-                      <th>Outcome</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {securityAlerts.slice(0, 5).map((l) => {
-                      const display = formatAuditTimestampDisplay(l);
-                      return (
-                        <tr key={l.id}>
-                          <td style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
-                            <div>{display.displayDateTime}</div>
-                            {!display.isCanonical && display.statusLabel && (
-                              <div style={{ marginTop: 2 }}>
-                                <Badge variant={timestampBadgeVariant(display.status)}>
-                                  {display.statusLabel}
-                                </Badge>
-                              </div>
-                            )}
-                          </td>
-                          <td>
-                            <strong>{l.actor}</strong>
-                            {l.loginId && (
-                              <div style={{ fontSize: 11, color: 'var(--text-soft)' }}>
-                                <code>{l.loginId}</code>
-                              </div>
-                            )}
-                          </td>
-                          <td><code>{l.action}</code></td>
-                          <td><code>{l.recordRef}</code></td>
-                          <td><Badge variant={statusVariant(l.outcome)}>{l.outcome}</Badge></td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-              <div className="mobile-cards">
-                {securityAlerts.slice(0, 5).map((l) => {
-                  const display = formatAuditTimestampDisplay(l);
-                  return (
-                    <div key={l.id} className="mobile-data-card">
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                        <strong>{l.actor}</strong>
-                        <Badge variant={statusVariant(l.outcome)}>{l.outcome}</Badge>
-                      </div>
-                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                        <code>{l.action}</code> · Ref: <code>{l.recordRef}</code>
-                      </div>
-                      <div style={{ fontSize: 11.5, color: 'var(--text-soft)', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                        <span>
-                          {display.displayDateTime}
-                          {display.isCanonical ? ' IST' : ''}
-                        </span>
-                        {!display.isCanonical && display.statusLabel && (
-                          <Badge variant={timestampBadgeVariant(display.status)}>
-                            {display.statusLabel}
-                          </Badge>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={overview.users.byRole} margin={{ top: 8, right: 16, left: -12, bottom: 8 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke={chart.grid} />
+                <XAxis dataKey="roleCode" tick={{ fill: chart.axisText, fontSize: 11 }} />
+                <YAxis allowDecimals={false} tick={{ fill: chart.axisText, fontSize: 11 }} />
+                <Tooltip contentStyle={chart.tooltipStyle} />
+                <Bar dataKey="count" name="Users" fill={chart.primary} radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
           )}
-        </div>
+        </ChartCard>
 
+        <ChartCard
+          title="Session Activity & Revocation Summary"
+          subtitle="Live aggregation from MongoDB Atlas sessions"
+          badge="LIVE"
+          height={240}
+        >
+          {loading ? (
+            <SkeletonBlock rows={5} />
+          ) : sessionPieData.length === 0 ? (
+            <EmptyState title="No session records" description="No session documents available." />
+          ) : (
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                <Pie data={sessionPieData} dataKey="value" nameKey="name" innerRadius={55} outerRadius={85} paddingAngle={3}>
+                  {sessionPieData.map((entry) => (
+                    <Cell key={entry.name} fill={entry.color} />
+                  ))}
+                </Pie>
+                <Tooltip contentStyle={chart.tooltipStyle} />
+                <Legend />
+              </PieChart>
+            </ResponsiveContainer>
+          )}
+        </ChartCard>
+      </div>
+
+      {/* Row 2: Security Overview — Auth Trend & Denied/Failed Breakdown */}
+      <div className="grid-2" style={{ marginBottom: 20 }}>
+        <ChartCard
+          title="Authentication Success vs. Failure Trend (IST)"
+          subtitle={`Last ${days} days from audit_logs`}
+          badge="LIVE"
+          height={240}
+        >
+          {loading ? (
+            <SkeletonBlock rows={5} />
+          ) : !auditAnalytics || auditAnalytics.authTrend.length === 0 ? (
+            <EmptyState title="No auth events in window" description="Try expanding the date range." />
+          ) : (
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={auditAnalytics.authTrend} margin={{ top: 8, right: 16, left: -12, bottom: 8 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke={chart.grid} />
+                <XAxis dataKey="date" tick={{ fill: chart.axisText, fontSize: 11 }} />
+                <YAxis allowDecimals={false} tick={{ fill: chart.axisText, fontSize: 11 }} />
+                <Tooltip contentStyle={chart.tooltipStyle} />
+                <Legend />
+                <Line type="monotone" dataKey="success" name="Success" stroke={chart.emerald} strokeWidth={2} />
+                <Line type="monotone" dataKey="failed" name="Failed / Denied" stroke={chart.danger} strokeWidth={2} />
+              </LineChart>
+            </ResponsiveContainer>
+          )}
+        </ChartCard>
+
+        <ChartCard
+          title="Denied / Failed Events by Module & Action"
+          subtitle="Security monitoring from audit_logs"
+          badge="LIVE"
+          height={240}
+        >
+          {loading ? (
+            <SkeletonBlock rows={5} />
+          ) : deniedChartData.length === 0 ? (
+            <EmptyState title="No denied/failed events" description="No denied or failed events recorded in this date window." />
+          ) : (
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={deniedChartData} layout="vertical" margin={{ top: 8, right: 16, left: 20, bottom: 8 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke={chart.grid} />
+                <XAxis type="number" allowDecimals={false} tick={{ fill: chart.axisText, fontSize: 11 }} />
+                <YAxis type="category" dataKey="label" width={140} tick={{ fill: chart.axisText, fontSize: 10 }} />
+                <Tooltip contentStyle={chart.tooltipStyle} />
+                <Bar dataKey="count" name="Events" fill={chart.danger} radius={[0, 4, 4, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          )}
+        </ChartCard>
+      </div>
+
+      {/* Infrastructure & Recent Audit Table */}
+      <div className="grid-2" style={{ marginBottom: 20 }}>
         <div className="card">
           <div className="card-header">
-            <h3 className="card-title">
-              <Lock size={15} style={{ verticalAlign: 'middle' }} /> System Security Configuration Status
-            </h3>
-            <PendingTag label="PROD TARGET" />
+            <div>
+              <h3 className="card-title">Live Infrastructure &amp; Session Controls</h3>
+              <div style={{ fontSize: 12, color: 'var(--text-soft)', marginTop: 2 }}>
+                From <code>/api/v1/health/ready</code> and authenticated session context
+              </div>
+            </div>
+            <LiveStatusBadge
+              status={
+                backendHealth.status === 'ready'
+                  ? 'LIVE'
+                  : backendHealth.status === 'offline'
+                    ? 'ERROR'
+                    : 'DISCONNECTED'
+              }
+              label={backendHealth.status.toUpperCase()}
+            />
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {configChecks.map((c) => (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {configChecks.map((item) => (
               <div
-                key={c.label}
+                key={item.label}
                 style={{
                   display: 'flex',
                   justifyContent: 'space-between',
                   alignItems: 'center',
-                  gap: 10,
-                  padding: '9px 12px',
+                  gap: 12,
+                  padding: '8px 10px',
+                  borderRadius: 8,
                   border: '1px solid var(--border)',
-                  borderRadius: 7,
                   background: 'var(--surface-alt)',
-                  flexWrap: 'wrap',
                 }}
               >
-                <div>
-                  <div style={{ fontWeight: 600, fontSize: 13 }}>{c.label}</div>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{c.value}</div>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>
+                    {item.label}
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--text-soft)' }}>{item.value}</div>
                 </div>
-                <Badge variant={c.status === 'CONFIGURED' ? 'success' : c.status === 'PLANNED' ? 'info' : 'pending'}>
-                  {c.status}
-                </Badge>
+                <Badge variant={statusVariant(item.status)}>{item.status}</Badge>
               </div>
             ))}
           </div>
-        </div>
-      </div>
-
-      <div className="card">
-        <div className="card-header">
-          <div>
-            <h3 className="card-title">
-              <KeyRound size={15} style={{ verticalAlign: 'middle' }} /> Live Administrative &amp; Auth Stream (Read-Only)
-            </h3>
-            <div style={{ fontSize: 12, color: 'var(--text-soft)', marginTop: 2 }}>
-              Synced directly to browser-local audit bus · Zero hardcoded sample rows
-            </div>
+          <div style={{ marginTop: 12, fontSize: 12, color: 'var(--text-muted)', display: 'flex', gap: 8, alignItems: 'center' }}>
+            <Lock size={13} />
+            <span>
+              Signed in as <strong>{session?.loginId ?? 'unknown'}</strong> (
+              {authUser?.roleCode ?? session?.roleKey})
+            </span>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <ShieldCheck size={15} style={{ color: 'var(--success)' }} aria-hidden="true" />
+        </div>
+
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h3 className="card-title">Recent Security &amp; Administrative Events</h3>
+              <div style={{ fontSize: 12, color: 'var(--text-soft)', marginTop: 2 }}>
+                Live stream from MongoDB Atlas <code>audit_logs</code> (IST display)
+              </div>
+            </div>
             <button type="button" className="btn btn-sm" onClick={() => navigate('/audit-logs')}>
-              Full Audit Stream
+              <ScrollText size={13} /> View All
             </button>
           </div>
-        </div>
-
-        {auditLogs.length === 0 ? (
-          <EmptyState
-            title="No live administrative or authentication events recorded yet"
-            description="Authenticate, preview roles, change settings, or trigger guarded routes to inspect live redacted audit events here."
-          />
-        ) : (
-          <>
-            <div className="table-wrap desktop-table-wrap">
+          {loading ? (
+            <SkeletonBlock rows={5} />
+          ) : recentAudits.length === 0 ? (
+            <EmptyState title="No audit events returned" description="No recent audit events found." />
+          ) : (
+            <div className="table-wrap">
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>Timestamp (IST)</th>
-                    <th>Event Type</th>
+                    <th>Time (IST)</th>
                     <th>Actor</th>
-                    <th>Role</th>
-                    <th>Module</th>
                     <th>Action</th>
-                    <th>Change (Redacted)</th>
                     <th>Outcome</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {pagedLogs.map((l) => {
-                    const resolvedType = l.eventType ?? inferAuditEventType(l.action);
-                    const display = formatAuditTimestampDisplay(l);
-                    return (
-                      <tr key={l.id}>
-                        <td style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
-                          <div>{display.displayDateTime}</div>
-                          {!display.isCanonical && display.statusLabel && (
-                            <div style={{ marginTop: 2 }}>
-                              <Badge variant={timestampBadgeVariant(display.status)}>
-                                {display.statusLabel}
-                              </Badge>
-                            </div>
-                          )}
-                        </td>
-                        <td><Badge variant="info">{resolvedType}</Badge></td>
-                        <td>
-                          <strong>{l.actor}</strong>
-                          {l.loginId && (
-                            <div style={{ fontSize: 11, color: 'var(--text-soft)' }}>
-                              <code>{l.loginId}</code>
-                            </div>
-                          )}
-                        </td>
-                        <td><code>{l.role}</code></td>
-                        <td>{l.module}</td>
-                        <td><code>{l.action}</code></td>
-                        <td style={{ fontSize: 12 }}>
-                          <code>{l.previousValue}</code> → <code>{l.updatedValue}</code>
-                        </td>
-                        <td><Badge variant={statusVariant(l.outcome)}>{l.outcome}</Badge></td>
-                      </tr>
-                    );
-                  })}
+                  {recentAudits.map((ev) => (
+                    <tr key={ev.id}>
+                      <td style={{ whiteSpace: 'nowrap', fontSize: 12 }}>
+                        {formatAuditTimestampDisplay(ev.createdAt).displayDateTime}
+                      </td>
+                      <td>{ev.actorLoginId ?? 'anonymous'}</td>
+                      <td><code>{ev.action}</code></td>
+                      <td><Badge variant={statusVariant(ev.outcome)}>{ev.outcome}</Badge></td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
-            <div className="mobile-cards">
-              {pagedLogs.map((l) => {
-                const resolvedType = l.eventType ?? inferAuditEventType(l.action);
-                const display = formatAuditTimestampDisplay(l);
-                return (
-                  <div key={l.id} className="mobile-data-card">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                      <Badge variant="info">{resolvedType}</Badge>
-                      <Badge variant={statusVariant(l.outcome)}>{l.outcome}</Badge>
-                    </div>
-                    <div style={{ fontSize: 13.5, fontWeight: 700 }}>{l.actor}</div>
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                      {l.module} · <code>{l.action}</code>
-                    </div>
-                    <div style={{ fontSize: 12, color: 'var(--text-soft)' }}>
-                      <code>{l.previousValue}</code> → <code>{l.updatedValue}</code>
-                    </div>
-                    <div style={{ fontSize: 11.5, color: 'var(--text-soft)', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                      <span>
-                        {display.displayDateTime}
-                        {display.isCanonical ? ' IST' : ''}
-                      </span>
-                      {!display.isCanonical && display.statusLabel && (
-                        <Badge variant={timestampBadgeVariant(display.status)}>
-                          {display.statusLabel}
-                        </Badge>
-                      )}
-                      <span>· <code>{l.role}</code></span>
-                    </div>
-                  </div>
-                );
-              })}
+          )}
+        </div>
+      </div>
+
+      <div className="card" style={{ marginBottom: 18 }}>
+        <div className="card-header">
+          <div>
+            <h3 className="card-title">Official Role Catalog (Live)</h3>
+            <div style={{ fontSize: 12, color: 'var(--text-soft)' }}>
+              Backend-seeded RBAC roles from MongoDB Atlas
             </div>
-            <PaginationBar
-              page={safePage}
-              pageSize={PAGE_SIZE}
-              total={auditLogs.length}
-              onPageChange={setActivityPage}
-            />
-          </>
+          </div>
+          <button type="button" className="btn btn-sm" onClick={() => navigate('/settings')}>
+            <Settings size={14} /> Settings &amp; Masters
+          </button>
+        </div>
+        {loading ? (
+          <SkeletonBlock rows={5} />
+        ) : roles.length === 0 ? (
+          <EmptyState title="No roles found" description="Seeded roles are unavailable from the backend." />
+        ) : (
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Role Code</th>
+                  <th>Name</th>
+                  <th>Default Scope</th>
+                  <th>Permissions</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {roles.map((r) => (
+                  <tr key={r.id}>
+                    <td><code>{r.code}</code></td>
+                    <td>{r.name}</td>
+                    <td><Badge variant="info">{r.defaultScopeType}</Badge></td>
+                    <td>{r.permissionCodes.length}</td>
+                    <td>
+                      <Badge variant={statusVariant(r.isActive ? 'ACTIVE' : 'INACTIVE')}>
+                        {r.isActive ? 'ACTIVE' : 'INACTIVE'}
+                      </Badge>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
-    </>
+
+      <div className="card">
+        <div className="card-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Database size={16} />
+            <h3 className="card-title">Connected Runtime Summary</h3>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-soft)' }}>
+            <Server size={13} />
+            <span>
+              Checked:{' '}
+              {backendHealth.checkedAt
+                ? new Date(backendHealth.checkedAt).toLocaleTimeString('en-IN')
+                : 'Pending'}
+            </span>
+          </div>
+        </div>
+        <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+          All charts and counts marked <code>LIVE</code> above are computed dynamically from MongoDB Atlas aggregation pipelines. Business modules (uploads, complaints, attendance, loans, assets, files) retain honest <code>API PENDING</code> states until implemented.
+        </div>
+      </div>
+    </div>
   );
 };

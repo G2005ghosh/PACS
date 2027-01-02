@@ -1564,6 +1564,9 @@ export function createRbacAdminService(deps: RbacAdminServiceDeps): RbacAdminSer
             saved = await rbacUserRepository.updateRoleAndScopeWithVersion({
               userId: resolvedTargetId,
               expectedVersion,
+              ...(cmd.body.fullName !== undefined ? { fullName: cmd.body.fullName } : {}),
+              ...(cmd.body.email !== undefined ? { email: cmd.body.email } : {}),
+              ...(cmd.body.mobile !== undefined ? { mobile: cmd.body.mobile } : {}),
               roleId: targetRole._id.toString(),
               roleCode: nextRoleCode,
               allowPermissions: nextAllowPermissions,

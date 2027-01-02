@@ -193,8 +193,129 @@ export const userScopeInputSchema = z
   })
   .strict();
 
+export const createUserBodySchema = z
+  .object({
+    loginId: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .min(3, 'Login ID must be at least 3 characters')
+      .max(64, 'Login ID must not exceed 64 characters')
+      .refine((value) => !/\s/.test(value), 'Login ID must not contain spaces'),
+    fullName: z
+      .string()
+      .trim()
+      .min(2, 'Full name must be at least 2 characters')
+      .max(150, 'Full name must not exceed 150 characters'),
+    email: z.string().trim().toLowerCase().email('Invalid email address').optional(),
+    mobile: z
+      .string()
+      .trim()
+      .min(7, 'Mobile number must be at least 7 characters')
+      .max(20, 'Mobile number must not exceed 20 characters')
+      .optional(),
+    roleCode: z.enum(OFFICIAL_ROLES),
+    scope: userScopeInputSchema,
+    password: z
+      .string()
+      .min(10, 'Password must be at least 10 characters')
+      .max(128, 'Password must not exceed 128 characters'),
+    confirmPassword: z.string().min(1, 'Password confirmation is required'),
+    mustChangePassword: z.boolean().optional().default(true),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.password !== data.confirmPassword) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['confirmPassword'],
+        message: 'Passwords do not match',
+      });
+    }
+    if (!isRoleScopeAllowed(data.roleCode, data.scope.type)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['scope', 'type'],
+        message: `Scope type "${data.scope.type}" is not allowed for role "${data.roleCode}"`,
+      });
+    }
+    if (data.scope.type === 'DISTRICT' && !data.scope.districtId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['scope', 'districtId'],
+        message: 'A valid districtId ObjectId is required for DISTRICT scope',
+      });
+    }
+    if (data.scope.type === 'SOCIETY' && !data.scope.societyId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['scope', 'societyId'],
+        message: 'A valid societyId ObjectId is required for SOCIETY scope',
+      });
+    }
+    if (data.scope.type === 'PACS' && !data.scope.pacsId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['scope', 'pacsId'],
+        message: 'A valid pacsId ObjectId is required for PACS scope',
+      });
+    }
+    if (data.scope.type === 'DEPARTMENT' && !data.scope.departmentId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['scope', 'departmentId'],
+        message: 'A valid departmentId ObjectId is required for DEPARTMENT scope',
+      });
+    }
+    if (data.scope.type === 'COURSE_ONLY' && data.scope.assignedCourseIds.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['scope', 'assignedCourseIds'],
+        message: 'At least one assignedCourseId is required for COURSE_ONLY scope',
+      });
+    }
+    if (
+      data.scope.type === 'CUSTOM' &&
+      data.scope.districtIds.length === 0 &&
+      data.scope.societyIds.length === 0 &&
+      data.scope.pacsIds.length === 0
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['scope'],
+        message: 'CUSTOM scope requires at least one districtId, societyId, or pacsId',
+      });
+    }
+  });
+
+export const updateUserStatusBodySchema = z
+  .object({
+    status: z.enum(USER_STATUSES),
+    reason: z
+      .string()
+      .trim()
+      .max(300, 'Reason must not exceed 300 characters')
+      .optional(),
+    expectedVersion: z.number().int().min(1).optional(),
+  })
+  .strict();
+
 export const updateUserRbacBodySchema = z
   .object({
+    fullName: z
+      .string()
+      .trim()
+      .min(2, 'Full name must be at least 2 characters')
+      .max(150, 'Full name must not exceed 150 characters')
+      .optional(),
+    email: z.string().trim().toLowerCase().email('Invalid email address').nullable().optional(),
+    mobile: z
+      .string()
+      .trim()
+      .min(7, 'Mobile number must be at least 7 characters')
+      .max(20, 'Mobile number must not exceed 20 characters')
+      .nullable()
+      .optional(),
     roleCode: z.enum(OFFICIAL_ROLES).optional(),
     allowPermissions: z
       .array(knownPermissionCodeSchema)
@@ -212,6 +333,9 @@ export const updateUserRbacBodySchema = z
   .strict()
   .superRefine((data, ctx) => {
     const hasUpdatableField =
+      data.fullName !== undefined ||
+      data.email !== undefined ||
+      data.mobile !== undefined ||
       data.roleCode !== undefined ||
       data.allowPermissions !== undefined ||
       data.denyPermissions !== undefined ||
@@ -220,7 +344,7 @@ export const updateUserRbacBodySchema = z
     if (!hasUpdatableField) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: 'At least one updatable user authorization field is required',
+        message: 'At least one updatable user field is required',
       });
     }
   });
@@ -232,4 +356,6 @@ export type ListUsersQueryInput = z.infer<typeof listUsersQuerySchema>;
 export type CreateRoleBodyInput = z.infer<typeof createRoleBodySchema>;
 export type UpdateRoleBodyInput = z.infer<typeof updateRoleBodySchema>;
 export type UserScopeInput = z.infer<typeof userScopeInputSchema>;
+export type CreateUserBodyInput = z.infer<typeof createUserBodySchema>;
+export type UpdateUserStatusBodyInput = z.infer<typeof updateUserStatusBodySchema>;
 export type UpdateUserRbacBodyInput = z.infer<typeof updateUserRbacBodySchema>;

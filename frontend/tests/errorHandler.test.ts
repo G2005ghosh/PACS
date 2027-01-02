@@ -12,12 +12,15 @@ import {
   validateSafeReturnUrl,
 } from '../src/utils/errorHandler.ts';
 import {
-  authenticateDemoUser,
-  DEMO_AUTH_ACCOUNTS,
-  DEMO_SESSION_KEY,
-  LOGIN_ROLE_OPTIONS,
-} from '../src/data/demoAuth.ts';
-import { DEMO_BANK_ACCOUNTS, DEMO_PACS_BANK, ROLE_PROFILES } from '../src/data/demoData.ts';
+  authenticateTestFixtureUser as authenticateDemoUser,
+  TEST_AUTH_ACCOUNTS as DEMO_AUTH_ACCOUNTS,
+  TEST_LOGIN_ROLE_OPTIONS as LOGIN_ROLE_OPTIONS,
+} from './fixtures/demoAuth.fixture.ts';
+import {
+  TEST_BANK_ACCOUNTS as DEMO_BANK_ACCOUNTS,
+  TEST_PACS_BANK as DEMO_PACS_BANK,
+  TEST_ROLE_PROFILES as ROLE_PROFILES,
+} from './fixtures/demoData.fixture.ts';
 
 describe('Error Handler & Open-Redirect Safety', () => {
   it('validateSafeReturnUrl rejects external/protocol-relative/auth/error paths and preserves valid paths', () => {

@@ -16,18 +16,18 @@ import {
 import { validateSafeReturnUrl } from '../src/utils/errorHandler.ts';
 import { redactAuditText } from '../src/services/auditService.ts';
 import {
-  DEMO_ASSETS,
-  DEMO_ATTENDANCE,
-  DEMO_BANK_ACCOUNTS,
-  DEMO_COMPLAINTS,
-  DEMO_FILES,
-  DEMO_NOTIFICATIONS,
-  DEMO_PACS,
-  DEMO_PACS_BANK,
-  DEMO_UPLOADS,
-  DEMO_USERS,
-  ROLE_PROFILES,
-} from '../src/data/demoData.ts';
+  TEST_ASSETS as DEMO_ASSETS,
+  TEST_ATTENDANCE as DEMO_ATTENDANCE,
+  TEST_BANK_ACCOUNTS as DEMO_BANK_ACCOUNTS,
+  TEST_COMPLAINTS as DEMO_COMPLAINTS,
+  TEST_FILES as DEMO_FILES,
+  TEST_NOTIFICATIONS as DEMO_NOTIFICATIONS,
+  TEST_PACS as DEMO_PACS,
+  TEST_PACS_BANK as DEMO_PACS_BANK,
+  TEST_UPLOADS as DEMO_UPLOADS,
+  TEST_USERS as DEMO_USERS,
+  TEST_ROLE_PROFILES as ROLE_PROFILES,
+} from './fixtures/demoData.fixture.ts';
 import type { DataScope, NavKey } from '../src/types/index.ts';
 
 const __filename = fileURLToPath(import.meta.url);

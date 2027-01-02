@@ -96,7 +96,7 @@ export function createPermissionRepository(
             createdBy: actorId,
           },
         },
-        { upsert: true, new: true, runValidators: true },
+        { upsert: true, returnDocument: 'after', runValidators: true },
       ).exec();
 
       if (doc === null) {

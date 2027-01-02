@@ -15,6 +15,7 @@ import {
   createAuthAuditRepository,
   type AuthAuditRepository,
 } from '../auth/repositories/authAudit.repository.js';
+import type { PasswordHasher } from '../auth/crypto/password.js';
 import {
   createSessionRepository,
   type SessionRepository,
@@ -51,6 +52,10 @@ import {
 } from './scope/scopeService.js';
 import { createRbacService, type RbacService } from './services/rbac.service.js';
 import { createRbacAdminService, type RbacAdminService } from './services/rbacAdmin.service.js';
+import {
+  createUserManagementService,
+  type UserManagementService,
+} from './services/userManagement.service.js';
 
 export interface CreateRbacModuleDeps {
   env: { REDIS_KEY_PREFIX: string };
@@ -69,6 +74,8 @@ export interface CreateRbacModuleDeps {
   rbacService?: RbacService;
   scopeService?: ScopeService;
   rbacAdminService?: RbacAdminService;
+  passwordHasher?: Pick<PasswordHasher, 'hashPassword' | 'validatePasswordComplexity'>;
+  userManagementService?: UserManagementService;
   now?: () => Date;
 }
 
@@ -194,8 +201,26 @@ export function createRbacModule(deps: CreateRbacModuleDeps): RbacModule {
       ...(now !== undefined ? { now } : {}),
     });
 
+  const userManagementService =
+    deps.userManagementService ??
+    (deps.passwordHasher !== undefined
+      ? createUserManagementService({
+          rbacUserRepository,
+          roleRepository,
+          departmentRepository,
+          sessionRepository,
+          authAuditRepository,
+          passwordHasher: deps.passwordHasher,
+          rbacCache,
+          getDatabaseConnection,
+          logger,
+          ...(now !== undefined ? { now } : {}),
+        })
+      : undefined);
+
   const rbacController = createRbacController({
     rbacAdminService,
+    ...(userManagementService !== undefined ? { userManagementService } : {}),
   });
 
   const permissionsRouter = createPermissionsRouter({

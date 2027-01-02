@@ -19,30 +19,28 @@ import {
   ChevronLeft,
   Shield,
   SlidersHorizontal,
-  LogIn,
   LogOut,
-  Eye,
-  ArrowLeft,
   ShieldCheck,
   Moon,
   Sun,
-  Bug,
   WifiOff,
   UserCheck,
   ChevronDown,
   KeyRound,
-  ShieldAlert,
   Search,
   X,
   Calendar,
   Clock,
+  RefreshCw,
+  Eye,
+  ArrowLeft,
 } from 'lucide-react';
 import { useApp } from '../AppContext';
-import { DEMO_PACS, ROLE_PROFILES } from '../data/demoData';
-import { NavKey, RoleKey } from '../types';
-import { Badge, Breadcrumbs } from '../components/UI';
-import { createNetworkOfflineError, validateSafeReturnUrl } from '../utils/errorHandler';
-import { canAccessNav, isScopeEmpty, normalizeOrgName } from '../utils/rbac';
+import { NavKey } from '../types';
+import { OFFICIAL_ROLE_NAMES } from '../constants/roles';
+import { BackendStatusBar, Badge, Breadcrumbs, Notice } from '../components/UI';
+import { createNetworkOfflineError } from '../utils/errorHandler';
+import { canAccessNav, isScopeEmpty } from '../utils/rbac';
 
 interface NavGroupConfig {
   id: string;
@@ -112,7 +110,7 @@ const NAV_GROUPS: NavGroupConfig[] = [
 const EXTRA_BREADCRUMBS: Record<string, { group: string; groupTo?: string; label: string }> = {
   '/bank-accounts': { group: 'Monitoring & Finance', groupTo: '/loan-types', label: 'Bank Accounts' },
   '/admin': { group: 'Central Governance', groupTo: '/admin', label: 'Admin Control Center' },
-  '/role-preview': { group: 'Central Governance', groupTo: '/admin', label: 'Role Dashboard Preview' },
+  '/role-preview': { group: 'Central Governance', groupTo: '/role-preview', label: 'Role Dashboard Preview' },
   '/profile/security': { group: 'Account', label: 'Profile & Session Security' },
   '/403': { group: 'System State', label: '403 Access Denied' },
   '/states/403': { group: 'System State', label: '403 Access Denied' },
@@ -137,34 +135,21 @@ interface SearchHit {
   badge?: string;
 }
 
-const RenderCrashTrigger: React.FC = () => {
-  throw new Error('Simulated developer render crash from Preview Tools');
-};
-
 export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const {
     session,
     isCentralAdmin,
-    isPreviewingOtherRole,
-    logoutDemo,
-    expireSessionDemo,
+    backendHealth,
+    refreshBackendHealth,
+    logoutWithBackend,
     roleKey,
-    setPreviewRole,
     role,
     effectiveScope,
-    hasPerm,
-    canAccessRecord,
-    complaints,
-    uploads,
-    files,
-    assets,
-    pacsBank,
-    users,
+    previewRoleKey,
+    setPreviewRoleKey,
     sessionTimeoutMinutes,
     reportingPeriod,
-    unreadCount,
     toasts,
-    notify,
     isDark,
     toggleTheme,
     devToolsEnabled,
@@ -178,7 +163,6 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const [profileOpen, setProfileOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
-  const [triggerCrash, setTriggerCrash] = useState(false);
 
   const toolsRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
@@ -255,14 +239,13 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     return [{ label: 'BFMS PACS', to: '/dashboard' }, { label: 'Page' }];
   }, [location.pathname]);
 
-  // Global Scoped Search (Doc 03 §1): strictly filtered via BOTH canAccessNav AND canAccessRecord
+  // Scoped module navigation search (strictly filtered via canAccessNav & effectiveScope)
   const scopedSearchHits = useMemo((): SearchHit[] => {
     const q = searchQuery.trim().toLowerCase();
     if (!q || isScopeEmpty(effectiveScope)) return [];
 
     const hits: SearchHit[] = [];
 
-    // 1. Permitted Navigation Modules
     for (const group of NAV_GROUPS) {
       for (const item of group.items) {
         if (!canAccessNav(role, item.key, effectiveScope)) continue;
@@ -278,6 +261,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         }
       }
     }
+
     if (isCentralAdmin && roleKey === 'CENTRAL_ADMIN') {
       if ('admin control center central governance'.includes(q)) {
         hits.push({
@@ -289,200 +273,10 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           badge: 'NAV',
         });
       }
-      if ('role dashboard preview'.includes(q)) {
-        hits.push({
-          id: 'nav-role-preview',
-          group: 'Modules',
-          title: 'Role Dashboard Preview',
-          subtitle: 'Central Governance',
-          to: '/role-preview',
-          badge: 'NAV',
-        });
-      }
     }
 
-    // Strict isolation for ECOURSE_USER / COURSE_ONLY: zero operational PACS/bank/complaint/asset/file hits
-    if (roleKey === 'ECOURSE_USER' || effectiveScope.type === 'COURSE_ONLY') {
-      return hits.slice(0, 10);
-    }
-
-    // 2. Complaints
-    if (canAccessNav(role, 'complaints', effectiveScope)) {
-      for (const c of complaints) {
-        const allowed = canAccessRecord({
-          module: 'complaints',
-          district: c.district,
-          society: c.society,
-          pacs: c.pacs,
-        });
-        if (!allowed) continue;
-        if (`${c.ref} ${c.title} ${c.category} ${c.district} ${c.pacs} ${c.status}`.toLowerCase().includes(q)) {
-          hits.push({
-            id: `cmp-${c.id}`,
-            group: 'Complaints',
-            title: `${c.ref} · ${c.title}`,
-            subtitle: `${c.pacs} (${c.district})`,
-            to: `/complaints?record=${encodeURIComponent(c.ref)}`,
-            badge: c.status,
-          });
-        }
-      }
-    }
-
-    // 3. Uploads
-    if (canAccessNav(role, 'uploads', effectiveScope)) {
-      for (const u of uploads) {
-        const normJur = normalizeOrgName(u.jurisdiction);
-        const pacsMatch = DEMO_PACS.find(
-          (p) => normalizeOrgName(p.name) === normJur || normalizeOrgName(p.code) === normJur,
-        );
-        const allowed = canAccessRecord(
-          pacsMatch
-            ? {
-                module: 'uploads',
-                district: pacsMatch.district,
-                society: pacsMatch.society,
-                pacs: pacsMatch.name,
-                jurisdiction: u.jurisdiction,
-              }
-            : {
-                module: 'uploads',
-                district: u.jurisdiction,
-                jurisdiction: u.jurisdiction,
-              },
-        );
-        if (!allowed) continue;
-        if (`${u.ref} ${u.fileName} ${u.entityType} ${u.jurisdiction} ${u.status}`.toLowerCase().includes(q)) {
-          hits.push({
-            id: `upl-${u.id}`,
-            group: 'Data Uploads',
-            title: `${u.ref} · ${u.fileName}`,
-            subtitle: `${u.jurisdiction} · ${u.entityType}`,
-            to: '/uploads',
-            badge: u.status,
-          });
-        }
-      }
-    }
-
-    // 4. Files (PRM-01 Dual Scope)
-    if (canAccessNav(role, 'files', effectiveScope)) {
-      for (const f of files) {
-        const normPacs = normalizeOrgName(f.originPacs);
-        const pacsMatch = DEMO_PACS.find(
-          (p) => normalizeOrgName(p.name) === normPacs || normalizeOrgName(p.code) === normPacs,
-        );
-        const allowed = canAccessRecord({
-          module: 'files',
-          originDistrict: f.originDistrict,
-          originPacs: f.originPacs,
-          society: pacsMatch?.society,
-          currentHolder: f.currentHolder,
-          currentDepartment: f.currentDepartment,
-          movements: f.movements,
-        });
-        if (!allowed) continue;
-        if (`${f.fileNumber} ${f.subject} ${f.originDistrict} ${f.originPacs} ${f.currentDepartment}`.toLowerCase().includes(q)) {
-          hits.push({
-            id: `file-${f.id}`,
-            group: 'File Movement',
-            title: `${f.fileNumber} · ${f.subject}`,
-            subtitle: `${f.currentDepartment} (${f.originDistrict})`,
-            to: `/files?record=${encodeURIComponent(f.fileNumber)}`,
-            badge: f.status,
-          });
-        }
-      }
-    }
-
-    // 5. Assets
-    if (canAccessNav(role, 'assets', effectiveScope)) {
-      for (const a of assets) {
-        const allowed = canAccessRecord({
-          module: 'assets',
-          district: a.district,
-          society: a.society,
-          pacs: a.pacs,
-        });
-        if (!allowed) continue;
-        if (`${a.assetId} ${a.name} ${a.category} ${a.district} ${a.pacs} ${a.status}`.toLowerCase().includes(q)) {
-          hits.push({
-            id: `ast-${a.id}`,
-            group: 'Assets',
-            title: `${a.assetId} · ${a.name}`,
-            subtitle: `${a.pacs} (${a.district})`,
-            to: `/assets?record=${encodeURIComponent(a.assetId)}`,
-            badge: a.status,
-          });
-        }
-      }
-    }
-
-    // 6. PACS & Bank Status (strictly exclude unmasked bank numbers)
-    if (canAccessNav(role, 'pacs-bank-status', effectiveScope)) {
-      for (const pb of pacsBank) {
-        const allowed = canAccessRecord({
-          module: 'pacs_bank_status',
-          district: pb.district,
-          society: pb.society,
-          pacs: pb.pacsName,
-          pacsCode: pb.pacsCode,
-        });
-        if (!allowed) continue;
-        if (`${pb.pacsCode} ${pb.pacsName} ${pb.district} ${pb.society} ${pb.bankName} ${pb.result}`.toLowerCase().includes(q)) {
-          hits.push({
-            id: `pb-${pb.id}`,
-            group: 'PACS & Bank Status',
-            title: `${pb.pacsCode} · ${pb.pacsName}`,
-            subtitle: `${pb.district} · ${pb.bankName}`,
-            to: `/pacs-bank-status?record=${encodeURIComponent(pb.pacsCode)}`,
-            badge: pb.result,
-          });
-        }
-      }
-    }
-
-    // 7. Users
-    if (canAccessNav(role, 'users', effectiveScope) && hasPerm('users:view')) {
-      for (const u of users) {
-        const allowed = canAccessRecord({
-          module: 'users',
-          district: u.district,
-          society: u.society,
-          pacs: u.pacs,
-          department: u.department,
-          loginId: u.loginId,
-        });
-        if (!allowed) continue;
-        if (`${u.loginId} ${u.fullName} ${u.role} ${u.district} ${u.scopeLabel}`.toLowerCase().includes(q)) {
-          hits.push({
-            id: `usr-${u.id}`,
-            group: 'Users',
-            title: `${u.fullName} (${u.loginId})`,
-            subtitle: `${u.role} · ${u.scopeLabel}`,
-            to: `/users?record=${encodeURIComponent(u.loginId)}`,
-            badge: u.status,
-          });
-        }
-      }
-    }
-
-    return hits.slice(0, 12);
-  }, [
-    assets,
-    canAccessRecord,
-    complaints,
-    effectiveScope,
-    files,
-    hasPerm,
-    isCentralAdmin,
-    pacsBank,
-    role,
-    roleKey,
-    searchQuery,
-    uploads,
-    users,
-  ]);
+    return hits.slice(0, 10);
+  }, [effectiveScope, isCentralAdmin, role, roleKey, searchQuery]);
 
   const groupedHits = useMemo(() => {
     const groups: Record<string, SearchHit[]> = {};
@@ -493,54 +287,31 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     return Object.entries(groups);
   }, [scopedSearchHits]);
 
-  const handleRoleSwitch = (nextRole: RoleKey) => {
-    if (!isCentralAdmin) return;
-    setPreviewRole(nextRole);
-    setToolsOpen(false);
-    setProfileOpen(false);
-    notify(`Read-only preview switched to ${ROLE_PROFILES[nextRole].shortLabel} (underlying role stays CENTRAL_ADMIN).`);
-    navigate('/dashboard');
-  };
-
   const goState = (path: string) => {
     setToolsOpen(false);
     clearActiveError();
     navigate(path);
   };
 
-  const triggerSessionExpiredPreview = () => {
-    setToolsOpen(false);
-    const safeReturn = validateSafeReturnUrl(`${location.pathname}${location.search}`);
-    expireSessionDemo(true);
-    navigate(`/session-expired?returnUrl=${encodeURIComponent(safeReturn)}`);
-  };
-
-  const triggerOfflinePreview = () => {
-    setToolsOpen(false);
-    setActiveError(createNetworkOfflineError(location.pathname));
-    navigate('/network-error');
-  };
-
-  const showToolsPopoverTrigger = isCentralAdmin || devToolsEnabled;
-
   return (
     <>
-      <div className="demo-banner">
-        <span>
-          <span className="demo-banner-dot" aria-hidden="true" />
-          REVIEW-ONLY PROTOTYPE · DEMO DATA — NOT LIVE GOVERNMENT DATA · No backend, DB or real auth connected
-        </span>
-        {isPreviewingOtherRole && (
+      <BackendStatusBar
+        health={backendHealth}
+        isAuthenticated={Boolean(session)}
+        loginId={session?.loginId}
+        roleLabel={role.shortLabel}
+        rightSlot={
           <button
             type="button"
             className="btn btn-sm"
-            style={{ minHeight: 24, padding: '2px 9px', fontSize: 11.5 }}
-            onClick={() => handleRoleSwitch('CENTRAL_ADMIN')}
+            style={{ minHeight: 24, padding: '2px 8px', fontSize: 11 }}
+            onClick={() => void refreshBackendHealth()}
+            title="Refresh backend readiness (/api/v1/health/ready)"
           >
-            <ArrowLeft size={12} /> Exit Preview → Central Admin
+            <RefreshCw size={11} /> Refresh Status
           </button>
-        )}
-      </div>
+        }
+      />
 
       <div className="app-shell">
         {mobileOpen && (
@@ -582,11 +353,6 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                       >
                         {item.icon}
                         <span className="nav-label">{item.label}</span>
-                        {item.key === 'notifications' && unreadCount > 0 && (
-                          <span className="nav-badge" aria-label={`${unreadCount} unread notifications`}>
-                            {unreadCount}
-                          </span>
-                        )}
                       </NavLink>
                     );
                   })}
@@ -594,8 +360,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               );
             })}
 
-            {/* Dedicated Admin Control Center & Role Preview — CENTRAL_ADMIN ONLY (hidden during previews including OPERATOR_PREVIEW) */}
-            {isCentralAdmin && roleKey === 'CENTRAL_ADMIN' && (
+            {isCentralAdmin && (
               <div className="nav-group">
                 <div className="nav-group-label">Central Governance</div>
                 <NavLink
@@ -624,8 +389,8 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
           <div className="sidebar-footer">
             <div className="sidebar-footer-text">
-              <div style={{ fontWeight: 600, color: 'var(--sidebar-text)' }}>BFMS PACS Prototype</div>
-              <div style={{ marginTop: 2 }}>Review-Only · Role-Filtered Menu</div>
+              <div style={{ fontWeight: 600, color: 'var(--sidebar-text)' }}>BFMS PACS Portal</div>
+              <div style={{ marginTop: 2 }}>Role-Scoped Navigation</div>
             </div>
           </div>
         </aside>
@@ -653,36 +418,29 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
               <Breadcrumbs items={breadcrumbItems} />
 
-              <span className="scope-chip" title="Active organizational scope (demo)">
+              <span className="scope-chip" title="Backend-assigned organizational scope">
                 <Shield size={13} />
                 <span>{role.scopeBadge}</span>
               </span>
-              <span className="header-meta-pill hide-compact" title="Active Reporting Period (FR-084)">
+              <span className="header-meta-pill hide-compact" title="Active Reporting Period">
                 <Calendar size={12} aria-hidden="true" />
                 <span>{reportingPeriod}</span>
               </span>
-              <span className="header-meta-pill hide-compact" title="Configured Session Inactivity Timeout">
+              <span className="header-meta-pill hide-compact" title="Session Inactivity Timeout">
                 <Clock size={12} aria-hidden="true" />
                 <span>Session: {sessionTimeoutMinutes}m</span>
               </span>
-              {isPreviewingOtherRole && (
-                <span className="badge warning">PREVIEW MODE: {role.shortLabel}</span>
-              )}
-              {roleKey === 'OPERATOR_PREVIEW' && (
-                <span className="badge pending">PROVISIONAL / PENDING APPROVAL</span>
-              )}
             </div>
 
             <div className="topbar-right">
-              {/* Global Scoped Search (Doc 03 §1) */}
               <div className="header-search-wrap" ref={searchRef}>
                 <div className="header-search-input-row">
                   <Search size={14} className="header-search-icon" aria-hidden="true" />
                   <input
                     type="search"
                     className="header-search-input"
-                    placeholder="Scoped search (modules, IDs...)"
-                    aria-label="Global scoped search"
+                    placeholder="Jump to module..."
+                    aria-label="Module navigation search"
                     value={searchQuery}
                     onFocus={() => setSearchOpen(true)}
                     onChange={(e) => {
@@ -694,7 +452,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                     <button
                       type="button"
                       className="header-search-clear"
-                      aria-label="Clear global search"
+                      aria-label="Clear module search"
                       onClick={() => {
                         setSearchQuery('');
                         setSearchOpen(false);
@@ -706,10 +464,10 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 </div>
 
                 {searchOpen && searchQuery.trim() !== '' && (
-                  <div className="header-search-popover" role="region" aria-label="Scoped search results">
+                  <div className="header-search-popover" role="region" aria-label="Module search results">
                     {groupedHits.length === 0 ? (
                       <div className="header-search-empty">
-                        No permitted records or modules match &ldquo;{searchQuery.trim()}&rdquo; within your active scope.
+                        No permitted modules match &ldquo;{searchQuery.trim()}&rdquo; within your active scope.
                       </div>
                     ) : (
                       groupedHits.map(([grp, items]) => (
@@ -754,86 +512,53 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 {isDark ? <Sun size={17} /> : <Moon size={17} />}
               </button>
 
-              {showToolsPopoverTrigger && (
-                <div className="proto-tools-wrap" ref={toolsRef}>
+              {devToolsEnabled && (
+                <div className="dev-tools-wrap" ref={toolsRef}>
                   <button
                     type="button"
                     className="btn btn-sm"
                     onClick={() => setToolsOpen((o) => !o)}
                     aria-expanded={toolsOpen}
-                    aria-label={devToolsEnabled ? 'Developer preview tools' : 'Preview tools'}
+                    aria-label="Developer state diagnostics"
                   >
                     <SlidersHorizontal size={14} />
-                    <span>{isCentralAdmin ? 'Preview Tools' : 'Dev Previews'}</span>
+                    <span>Dev Diagnostics</span>
                   </button>
 
                   {toolsOpen && (
-                    <div className="proto-popover" role="region" aria-label="Prototype and developer preview tools">
-                      {isCentralAdmin && (
-                        <div>
-                          <div className="proto-popover-title">
-                            <span>Central Admin Dashboard Preview</span>
-                            <Badge variant="info">RBAC</Badge>
-                          </div>
-                          <select
-                            id="role-select"
-                            className="select"
-                            style={{ width: '100%' }}
-                            value={roleKey}
-                            onChange={(e) => handleRoleSwitch(e.target.value as RoleKey)}
-                          >
-                            {(Object.keys(ROLE_PROFILES) as RoleKey[]).map((k) => (
-                              <option key={k} value={k}>{ROLE_PROFILES[k].label}</option>
-                            ))}
-                          </select>
-                        </div>
-                      )}
-
-                      {devToolsEnabled && (
-                        <div>
-                          <div className="proto-popover-title">
-                            <span>DEV STATE PREVIEWS</span>
-                            <Badge variant="pending">DEV ONLY</Badge>
-                          </div>
-                          <div className="proto-state-grid">
-                            <button type="button" className="btn btn-sm" onClick={() => goState('/login')}>
-                              <LogIn size={13} /> Login
-                            </button>
-                            <button type="button" className="btn btn-sm" onClick={() => goState('/403')}>
-                              403 Denied
-                            </button>
-                            <button type="button" className="btn btn-sm" onClick={() => goState('/404')}>
-                              404 Missing
-                            </button>
-                            <button type="button" className="btn btn-sm" onClick={() => goState('/500')}>
-                              500 Error
-                            </button>
-                            <button type="button" className="btn btn-sm" onClick={triggerSessionExpiredPreview}>
-                              Session Exp.
-                            </button>
-                            <button type="button" className="btn btn-sm" onClick={() => goState('/conflict')}>
-                              409 Conflict
-                            </button>
-                            <button type="button" className="btn btn-sm" onClick={() => goState('/locked')}>
-                              423 Locked
-                            </button>
-                            <button type="button" className="btn btn-sm" onClick={triggerOfflinePreview}>
-                              <WifiOff size={13} /> Offline (0)
-                            </button>
-                          </div>
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-danger"
-                            style={{ width: '100%', marginTop: 8 }}
-                            onClick={() => {
-                              setToolsOpen(false);
-                              setTriggerCrash(true);
-                            }}
-                          >
-                            <Bug size={13} /> Trigger 500 Render Crash
-                          </button>
-                        </div>
-                      )}
+                    <div className="dev-popover" role="region" aria-label="Developer error state diagnostics">
+                      <div className="dev-popover-title">
+                        <span>ERROR PAGE DIAGNOSTICS</span>
+                        <Badge variant="pending">DEV ONLY</Badge>
+                      </div>
+                      <div className="dev-state-grid">
+                        <button type="button" className="btn btn-sm" onClick={() => goState('/403')}>
+                          403 Denied
+                        </button>
+                        <button type="button" className="btn btn-sm" onClick={() => goState('/404')}>
+                          404 Missing
+                        </button>
+                        <button type="button" className="btn btn-sm" onClick={() => goState('/500')}>
+                          500 Error
+                        </button>
+                        <button type="button" className="btn btn-sm" onClick={() => goState('/conflict')}>
+                          409 Conflict
+                        </button>
+                        <button type="button" className="btn btn-sm" onClick={() => goState('/locked')}>
+                          423 Locked
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => {
+                            setToolsOpen(false);
+                            setActiveError(createNetworkOfflineError(location.pathname));
+                            navigate('/network-error');
+                          }}
+                        >
+                          <WifiOff size={13} /> Offline (0)
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -847,7 +572,6 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 title="Notifications"
               >
                 <Bell size={17} />
-                {unreadCount > 0 && <span className="notif-dot">{unreadCount}</span>}
               </button>
 
               <div className="profile-menu-wrap" ref={profileRef}>
@@ -863,13 +587,13 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                   aria-label="Profile and session security menu"
                   title="Profile & Security Menu"
                 >
-                  <span className="profile-avatar">{initials || 'DP'}</span>
+                  <span className="profile-avatar">{initials || 'U'}</span>
                   <span className="profile-meta">
                     <span className="profile-name">
-                      {roleKey === 'OPERATOR_PREVIEW' ? 'Operator Preview (Demo)' : (session?.fullName ?? 'Demo User')}
+                      {session?.fullName ?? 'Authenticated User'}
                     </span>
                     <span className="profile-role">
-                      {roleKey === 'OPERATOR_PREVIEW' ? 'PROVISIONAL / PENDING APPROVAL' : (session?.roleKey ?? role.shortLabel)}
+                      {session?.roleKey ?? role.shortLabel}
                     </span>
                   </span>
                   <ChevronDown size={14} style={{ color: 'var(--text-soft)', flexShrink: 0 }} aria-hidden="true" />
@@ -880,17 +604,10 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                     <div className="profile-dropdown-header">
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                         <strong style={{ fontSize: 13.5, color: 'var(--text)' }}>
-                          {session?.fullName ?? 'Demo User'}
+                          {session?.fullName ?? 'Authenticated User'}
                         </strong>
                         <Badge variant="info">{role.shortLabel}</Badge>
                       </div>
-                      {roleKey === 'OPERATOR_PREVIEW' && (
-                        <div>
-                          <Badge variant="pending">
-                            <ShieldAlert size={11} /> [PROVISIONAL / PENDING APPROVAL]
-                          </Badge>
-                        </div>
-                      )}
                       <div className="profile-dropdown-scope">
                         <div style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-soft)', marginBottom: 2 }}>
                           Assigned Organizational Scope
@@ -922,31 +639,21 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                         }}
                       >
                         <KeyRound size={15} />
-                        <span>Change Password (Preview)</span>
+                        <span>Change Password</span>
                       </button>
-                      {isPreviewingOtherRole && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="profile-dropdown-item"
-                          onClick={() => handleRoleSwitch('CENTRAL_ADMIN')}
-                        >
-                          <ArrowLeft size={15} />
-                          <span>Exit Preview → Central Admin</span>
-                        </button>
-                      )}
                       <button
                         type="button"
                         role="menuitem"
                         className="profile-dropdown-item danger"
                         onClick={() => {
                           setProfileOpen(false);
-                          logoutDemo('Signed out of prototype demo session.');
-                          navigate('/login?reason=logout');
+                          void logoutWithBackend(false, 'Signed out successfully.').then(() => {
+                            navigate('/login?reason=logout');
+                          });
                         }}
                       >
                         <LogOut size={15} />
-                        <span>Sign Out (Demo)</span>
+                        <span>Sign Out</span>
                       </button>
                     </div>
                   </div>
@@ -957,11 +664,12 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 type="button"
                 className="icon-btn"
                 onClick={() => {
-                  logoutDemo('Signed out of prototype demo session.');
-                  navigate('/login?reason=logout');
+                  void logoutWithBackend(false, 'Signed out successfully.').then(() => {
+                    navigate('/login?reason=logout');
+                  });
                 }}
                 aria-label="Sign out"
-                title="Sign out (Demo)"
+                title="Sign out"
               >
                 <LogOut size={16} />
               </button>
@@ -969,17 +677,36 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           </header>
 
           <main className="page-content">
-            {triggerCrash ? (
-              <RenderCrashTrigger />
-            ) : (
-              <div
-                key={location.pathname}
-                className="page-transition"
-                style={{ display: 'flex', flexDirection: 'column', gap: 18 }}
-              >
-                {children}
+            {isCentralAdmin && previewRoleKey && (
+              <div style={{ marginBottom: 14 }}>
+                <Notice variant="warning">
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                    <span>
+                      <strong>VISUAL-ONLY LAYOUT PREVIEW:</strong> Viewing{' '}
+                      <code>{previewRoleKey}</code> ({OFFICIAL_ROLE_NAMES[previewRoleKey]}) dashboard template.
+                      Your real authenticated identity remains <strong>{session?.loginId}</strong> (<code>CENTRAL_ADMIN</code>). Privileged actions are disabled in preview.
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      onClick={() => {
+                        setPreviewRoleKey(null);
+                        navigate('/dashboard');
+                      }}
+                    >
+                      <ArrowLeft size={13} /> Return to Central Admin
+                    </button>
+                  </div>
+                </Notice>
               </div>
             )}
+            <div
+              key={location.pathname}
+              className="page-transition"
+              style={{ display: 'flex', flexDirection: 'column', gap: 18 }}
+            >
+              {children}
+            </div>
           </main>
         </div>
       </div>

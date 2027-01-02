@@ -1,25 +1,20 @@
 /**
- * BFMS PACS — Live Audit Event Service (Prototype-Local Adapter)
- * --------------------------------------------------------------
- * Implements a clean repository/service boundary aligned with
- * docs/06-Security-Architecture.md so a future Express + MongoDB Atlas
- * backend can replace this browser-local adapter without UI rewrites.
+ * BFMS PACS — Audit Utilities & Client Event Formatter
+ * -----------------------------------------------------
+ * Authoritative security audit logs are stored append-only on the backend
+ * (MongoDB `audit_logs`, find + insert only). Query API (`GET /api/v1/audit-logs`)
+ * is pending backend implementation.
  *
- * IMPORTANT:
- * - Zero hardcoded login/logout sample rows. Starts strictly empty ([]).
- * - Zero events emitted during initialization or Audit Logs page open.
- * - Prototype-local browser storage is NOT immutable, tamper-proof, or
- *   equivalent to an authoritative server-side security audit log.
- * - NEVER stores passwords, hashes, tokens, cookies, CSRF secrets,
- *   encryption keys, or full bank account numbers.
+ * This module provides secret/PII redaction and IST timestamp formatting utilities.
+ * Never persists sensitive tokens, cookies, passwords, or hashes to browser storage.
  */
 
 import type {
   AuditEventType,
+  AuditLogEntry,
   AuditLogFilter,
   AuditOutcome,
   AuditStreamStatus,
-  DemoAuditLog,
 } from '../types/index.ts';
 import {
   IST_LOCALE,
@@ -37,16 +32,7 @@ import {
   parseAuditTimestamp,
 } from '../utils/dateTime.ts';
 
-export const PROTOTYPE_AUDIT_STORAGE_KEY = 'bfms_pacs_prototype_audit_events';
-export const PROTOTYPE_AUDIT_BANNER =
-  'PROTOTYPE AUDIT DATA — BROWSER LOCAL, NOT AN AUTHORITATIVE SECURITY LOG.';
-
-export const MAX_PROTOTYPE_AUDIT_EVENTS = 500;
-
-export interface AuditStorageAdapter {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-}
+export const MAX_CLIENT_AUDIT_BUFFER = 200;
 
 export interface AuditEventInput {
   actor: string;
@@ -67,11 +53,11 @@ export interface AuditEventInput {
 }
 
 export interface AuditLogRepository {
-  readonly source: 'PROTOTYPE_LOCAL' | 'BACKEND_API';
-  listEvents(filter?: AuditLogFilter): DemoAuditLog[];
-  getEventById(id: string): DemoAuditLog | null;
-  appendEvent(input: AuditEventInput): DemoAuditLog;
-  subscribe(listener: (events: DemoAuditLog[], status: AuditStreamStatus) => void): () => void;
+  readonly source: 'BACKEND_API' | 'CLIENT_MEMORY';
+  listEvents(filter?: AuditLogFilter): AuditLogEntry[];
+  getEventById(id: string): AuditLogEntry | null;
+  appendEvent(input: AuditEventInput): AuditLogEntry;
+  subscribe(listener: (events: AuditLogEntry[], status: AuditStreamStatus) => void): () => void;
   isConnected(): boolean;
   getStreamStatus(): AuditStreamStatus;
 }
@@ -90,10 +76,6 @@ const HASH_RE = /\$(?:argon2(?:id|i|d)?|2[aby]?)\$[^\s;'"}\]]+/gi;
 const FORMATTED_BANK_ACCT_RE = /\b(?:\d{4}[-\s]){2,3}\d{4,6}\b/g;
 const BANK_ACCT_RE = /\b(?<!\d)(\d{9,18})(?!\d)\b/g;
 
-/**
- * Redacts potential secrets, hashes, tokens, cookies, and full bank account numbers
- * (both unformatted 9-18 digit numbers and formatted 3- or 4-group digit patterns).
- */
 export function redactAuditText(raw: string | undefined | null): string {
   if (!raw) return '—';
   let text = String(raw);
@@ -117,9 +99,6 @@ export function redactAuditText(raw: string | undefined | null): string {
   return text.slice(0, 400);
 }
 
-/**
- * Infers a canonical AuditEventType from action string if not explicitly provided.
- */
 export function inferAuditEventType(action: string): AuditEventType {
   const upper = action.toUpperCase();
   if (upper.includes('ACCOUNT_LOCKED')) return 'ACCOUNT_LOCKED';
@@ -139,8 +118,6 @@ export function inferAuditEventType(action: string): AuditEventType {
   if (upper.includes('UNAUTHORIZED') || upper.includes('DENIED') || upper.includes('FORBIDDEN')) {
     return 'ACCESS_DENIED';
   }
-  if (upper.includes('PREVIEW_ENTER')) return 'PREVIEW_ENTER';
-  if (upper.includes('PREVIEW_EXIT')) return 'PREVIEW_EXIT';
   return 'SYSTEM_ACTION';
 }
 
@@ -180,11 +157,7 @@ export interface ParsedAuditTimestamp {
   rawFallback: string;
 }
 
-/**
- * Resolves a stored audit record's timestamp into a canonical UTC instant
- * WITHOUT mutating stored data or guessing the timezone of legacy naive strings.
- */
-export function parseCanonicalAuditTimestamp(ev: Partial<DemoAuditLog>): ParsedAuditTimestamp {
+export function parseCanonicalAuditTimestamp(ev: Partial<AuditLogEntry>): ParsedAuditTimestamp {
   const parsed = parseAuditTimestamp(ev);
   return {
     iso: parsed.canonicalIso,
@@ -195,11 +168,7 @@ export function parseCanonicalAuditTimestamp(ev: Partial<DemoAuditLog>): ParsedA
   };
 }
 
-/**
- * Formats an audit event's canonical UTC instant in India Standard Time (Asia/Kolkata, en-IN).
- * Delegates all conversion to src/utils/dateTime.ts (Intl.DateTimeFormat).
- */
-export function formatAuditTimestampIST(ev: Partial<DemoAuditLog>): string {
+export function formatAuditTimestampIST(ev: Partial<AuditLogEntry>): string {
   const display = formatAuditTimestampDisplay(ev);
   if (display.status === 'MISSING') {
     return 'Timestamp unavailable';
@@ -207,7 +176,7 @@ export function formatAuditTimestampIST(ev: Partial<DemoAuditLog>): string {
   return display.displayDateTime;
 }
 
-export function formatAuditDateIST(ev: Partial<DemoAuditLog>): string {
+export function formatAuditDateIST(ev: Partial<AuditLogEntry>): string {
   const parsed = parseAuditTimestamp(ev);
   if (parsed.status === 'CANONICAL' && parsed.epochMs !== null) {
     return formatDateIST(new Date(parsed.epochMs));
@@ -218,7 +187,7 @@ export function formatAuditDateIST(ev: Partial<DemoAuditLog>): string {
   return 'Date unavailable';
 }
 
-export function formatAuditTimeIST(ev: Partial<DemoAuditLog>): string {
+export function formatAuditTimeIST(ev: Partial<AuditLogEntry>): string {
   const parsed = parseAuditTimestamp(ev);
   if (parsed.status === 'CANONICAL' && parsed.epochMs !== null) {
     return formatTimeIST(new Date(parsed.epochMs));
@@ -229,27 +198,24 @@ export function formatAuditTimeIST(ev: Partial<DemoAuditLog>): string {
   return 'Time unavailable';
 }
 
-/** Returns canonical YYYY-MM-DD in Asia/Kolkata for date filter comparisons. */
-export function getAuditDateKeyIST(ev: Partial<DemoAuditLog>): string | null {
+export function getAuditDateKeyIST(ev: Partial<AuditLogEntry>): string | null {
   const parsed = parseAuditTimestamp(ev);
   if (parsed.status !== 'CANONICAL' || parsed.epochMs === null) return null;
   return getISTDateKey(new Date(parsed.epochMs)) || null;
 }
 
-/** Returns canonical YYYY-MM-DDTHH:mm in Asia/Kolkata for datetime-local filter comparisons. */
-export function getAuditDateTimeKeyIST(ev: Partial<DemoAuditLog>): string | null {
+export function getAuditDateTimeKeyIST(ev: Partial<AuditLogEntry>): string | null {
   const parsed = parseAuditTimestamp(ev);
   if (parsed.status !== 'CANONICAL' || parsed.epochMs === null) return null;
   return getISTMinuteKey(new Date(parsed.epochMs)) || null;
 }
 
-/** Canonical epoch milliseconds for chronological sorting (never sorts formatted strings). */
-export function getAuditSortEpochMs(ev: Partial<DemoAuditLog>): number {
+export function getAuditSortEpochMs(ev: Partial<AuditLogEntry>): number {
   const parsed = parseAuditTimestamp(ev);
   return parsed.epochMs !== null ? parsed.epochMs : Number.NEGATIVE_INFINITY;
 }
 
-export function sanitizeAuditEvent(input: AuditEventInput, now = new Date()): DemoAuditLog {
+export function sanitizeAuditEvent(input: AuditEventInput, now = new Date()): AuditLogEntry {
   const fallbackNow = Number.isFinite(now.getTime()) ? now : new Date();
   const { occurredAt, timestampMs } = createCanonicalTimestamp(input.occurredAt ?? fallbackNow);
   const d = new Date(timestampMs);
@@ -277,20 +243,11 @@ export function sanitizeAuditEvent(input: AuditEventInput, now = new Date()): De
     occurredAt,
     timestampMs,
     sessionRef: input.sessionRef ? redactAuditText(input.sessionRef) : undefined,
-    source: 'PROTOTYPE_LOCAL',
+    source: 'CLIENT_MEMORY',
   };
 }
 
-function resolveBrowserStorage(): AuditStorageAdapter | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    return window.localStorage ?? null;
-  } catch {
-    return null;
-  }
-}
-
-function sortEventsNewestFirst(list: DemoAuditLog[]): DemoAuditLog[] {
+function sortEventsNewestFirst(list: AuditLogEntry[]): AuditLogEntry[] {
   return list
     .map((event, index) => ({ event, index }))
     .sort((a, b) => {
@@ -301,14 +258,14 @@ function sortEventsNewestFirst(list: DemoAuditLog[]): DemoAuditLog[] {
 }
 
 export function matchesAuditDateRangeIST(
-  ev: Partial<DemoAuditLog>,
+  ev: Partial<AuditLogEntry>,
   dateFrom?: string,
   dateTo?: string,
 ): boolean {
   return matchesISTDateRange(ev, dateFrom, dateTo);
 }
 
-function matchesAuditFilter(ev: DemoAuditLog, filter?: AuditLogFilter): boolean {
+function matchesAuditFilter(ev: AuditLogEntry, filter?: AuditLogFilter): boolean {
   if (!filter) return true;
   const resolvedType = ev.eventType ?? inferAuditEventType(ev.action);
   if (filter.eventType && filter.eventType !== 'ALL' && resolvedType !== filter.eventType) {
@@ -342,100 +299,14 @@ function matchesAuditFilter(ev: DemoAuditLog, filter?: AuditLogFilter): boolean 
   return true;
 }
 
-/**
- * Browser-local prototype audit repository with live pub/sub updates.
- * Accepts an optional storage adapter for deterministic Node tests.
- * Replace with a backend HTTP/SSE repository once Express + MongoDB APIs exist.
- */
-export function createPrototypeLocalAuditRepository(
-  storageOverride?: AuditStorageAdapter | null,
-): AuditLogRepository {
-  let hasStorageError = false;
+export function createMemoryAuditRepository(): AuditLogRepository {
+  let events: AuditLogEntry[] = [];
+  const listeners = new Set<(events: AuditLogEntry[], status: AuditStreamStatus) => void>();
 
-  const getStorage = (): AuditStorageAdapter | null =>
-    storageOverride !== undefined ? storageOverride : resolveBrowserStorage();
-
-  const readStoredEvents = (): DemoAuditLog[] => {
-    const storage = getStorage();
-    if (!storage) return [];
-    try {
-      const raw = storage.getItem(PROTOTYPE_AUDIT_STORAGE_KEY);
-      if (!raw) {
-        hasStorageError = false;
-        return [];
-      }
-      const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed)) {
-        hasStorageError = true;
-        return [];
-      }
-      hasStorageError = false;
-      return sortEventsNewestFirst(
-        parsed.filter(
-          (item): item is DemoAuditLog =>
-            Boolean(item) &&
-            typeof item === 'object' &&
-            typeof item.id === 'string' &&
-            typeof item.action === 'string' &&
-            typeof item.outcome === 'string',
-        ),
-      );
-    } catch {
-      hasStorageError = true;
-      return [];
-    }
-  };
-
-  const writeStoredEvents = (nextEvents: DemoAuditLog[]): void => {
-    const storage = getStorage();
-    if (!storage) return;
-    try {
-      storage.setItem(
-        PROTOTYPE_AUDIT_STORAGE_KEY,
-        JSON.stringify(nextEvents.slice(0, MAX_PROTOTYPE_AUDIT_EVENTS)),
-      );
-      hasStorageError = false;
-    } catch {
-      hasStorageError = true;
-    }
-  };
-
-  let events: DemoAuditLog[] = readStoredEvents();
-  const listeners = new Set<(events: DemoAuditLog[], status: AuditStreamStatus) => void>();
-  let storageBound = false;
-
-  const computeStatus = (): AuditStreamStatus => {
-    if (hasStorageError) return 'ERROR';
-    return listeners.size > 0 ? 'LIVE' : 'DISCONNECTED';
-  };
-
-  const notifyAll = () => {
-    const snapshot = sortEventsNewestFirst(events);
-    const status = computeStatus();
-    listeners.forEach((listener) => {
-      try {
-        listener(snapshot, status);
-      } catch {
-        // Isolate broken subscribers
-      }
-    });
-  };
-
-  const handleStorageEvent = (e: StorageEvent) => {
-    if (e.key === PROTOTYPE_AUDIT_STORAGE_KEY) {
-      events = readStoredEvents();
-      notifyAll();
-    }
-  };
-
-  const ensureStorageListener = () => {
-    if (storageOverride !== undefined || storageBound || typeof window === 'undefined') return;
-    window.addEventListener('storage', handleStorageEvent);
-    storageBound = true;
-  };
+  const computeStatus = (): AuditStreamStatus => 'DISCONNECTED';
 
   return {
-    source: 'PROTOTYPE_LOCAL',
+    source: 'CLIENT_MEMORY',
     listEvents(filter?: AuditLogFilter) {
       const sorted = sortEventsNewestFirst(events);
       return filter ? sorted.filter((ev) => matchesAuditFilter(ev, filter)) : sorted;
@@ -445,29 +316,26 @@ export function createPrototypeLocalAuditRepository(
     },
     appendEvent(input: AuditEventInput) {
       const event = sanitizeAuditEvent(input);
-      events = sortEventsNewestFirst([event, ...events]).slice(0, MAX_PROTOTYPE_AUDIT_EVENTS);
-      writeStoredEvents(events);
-      notifyAll();
+      events = sortEventsNewestFirst([event, ...events]).slice(0, MAX_CLIENT_AUDIT_BUFFER);
+      const snapshot = sortEventsNewestFirst(events);
+      const status = computeStatus();
+      listeners.forEach((listener) => {
+        try {
+          listener(snapshot, status);
+        } catch {
+          // Isolate broken subscribers
+        }
+      });
       return event;
     },
     subscribe(listener) {
-      ensureStorageListener();
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
-        if (
-          storageOverride === undefined &&
-          listeners.size === 0 &&
-          storageBound &&
-          typeof window !== 'undefined'
-        ) {
-          window.removeEventListener('storage', handleStorageEvent);
-          storageBound = false;
-        }
       };
     },
     isConnected() {
-      return !hasStorageError && listeners.size > 0;
+      return false;
     },
     getStreamStatus() {
       return computeStatus();
@@ -475,4 +343,4 @@ export function createPrototypeLocalAuditRepository(
   };
 }
 
-export const auditService = createPrototypeLocalAuditRepository();
+export const auditService = createMemoryAuditRepository();

@@ -1,12 +1,14 @@
-import React, { useEffect, useRef } from 'react';
+import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AppProvider, useApp } from './AppContext';
-import { ROLE_PROFILES } from './data/demoData';
 import { Layout } from './layouts/Layout';
 import { NavKey } from './types';
 import { ErrorBoundary, InnerRouteErrorBoundary } from './components/ErrorBoundary';
+import { BackendStatusBar } from './components/UI';
 import { validateSafeReturnUrl } from './utils/errorHandler';
-import { canAccessNav, canPreviewRole, hasPermission } from './utils/rbac';
+import { getDashboardRouteForRole } from './constants/roles';
+import { canAccessNav, hasPermission } from './utils/rbac';
+import type { RoleKey } from './types';
 import {
   ForgotPasswordPage,
   LoginPage,
@@ -39,52 +41,32 @@ import {
   SessionExpiredPage,
 } from './features/system/SystemStatePages';
 
-const DeniedTracker: React.FC<{ target: string }> = ({ target }) => {
-  const { session, recordAuditDemo } = useApp();
-  const loggedRef = useRef<string>('');
-
-  useEffect(() => {
-    if (!session) return;
-    const dedupKey = `${target}:${session.loginId}:${session.sessionRef ?? ''}`;
-    if (loggedRef.current === dedupKey) return;
-    loggedRef.current = dedupKey;
-
-    recordAuditDemo({
-      actor: session.fullName,
-      actorUserId: session.loginId,
-      loginId: session.loginId,
-      role: session.roleKey,
-      eventType: 'ACCESS_DENIED',
-      module: 'Route Guard',
-      action: 'DEMO_UNAUTHORIZED_ROUTE',
-      recordRef: target,
-      outcome: 'DENIED',
-      sessionRef: session.sessionRef,
-      previousValue: 'authorized_only',
-      updatedValue: '403_FORBIDDEN',
-    });
-  }, [recordAuditDemo, session, target]);
-
-  return (
-    <Layout>
-      <ForbiddenPage />
-    </Layout>
-  );
-};
-
 /**
- * Centralized default-deny prototype route guard.
- * Checks (1) authenticated session, (2) true role from session (never query params
- * or preview state), (3) required module nav access, and (4) explicit permission.
+ * Centralized default-deny route guard.
+ * Authorizes strictly against backend-resolved identity, role, permissions, and scope.
  */
 const ProtectedShell: React.FC<{
   navKey?: NavKey;
   requireCentralAdmin?: boolean;
+  allowedRole?: RoleKey;
   requiredPerm?: string;
   children: React.ReactNode;
-}> = ({ navKey, requireCentralAdmin, requiredPerm, children }) => {
-  const { session, isCentralAdmin } = useApp();
+}> = ({ navKey, requireCentralAdmin, allowedRole, requiredPerm, children }) => {
+  const { session, authUser, authLoading, isCentralAdmin, role, effectiveScope } = useApp();
   const location = useLocation();
+
+  if (authLoading) {
+    return (
+      <div className="auth-page" role="status" aria-live="polite">
+        <div className="auth-card" style={{ alignItems: 'center', textAlign: 'center', gap: 10 }}>
+          <div className="login-spinner" aria-hidden="true" />
+          <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--text)' }}>
+            Verifying session...
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (!session) {
     const safeReturnUrl = validateSafeReturnUrl(`${location.pathname}${location.search}`);
@@ -95,34 +77,60 @@ const ProtectedShell: React.FC<{
     return <Navigate to={loginTarget} replace />;
   }
 
-  const trueProfile = ROLE_PROFILES[session.roleKey];
-  const trueScope = session.scope ?? trueProfile.scope;
-  if (requireCentralAdmin && (!isCentralAdmin || !canPreviewRole(session.roleKey))) {
-    return <DeniedTracker target={location.pathname} />;
+  // Mandatory first-login password change gate (cannot be bypassed by navigating to business routes)
+  if (
+    authUser?.mustChangePassword === true &&
+    location.pathname !== '/profile/security'
+  ) {
+    return <Navigate to="/profile/security#change-password" replace />;
   }
-  if (navKey && !canAccessNav(trueProfile, navKey, trueScope)) {
-    return <DeniedTracker target={location.pathname} />;
+
+  // Prevent non-admin users from navigating to another role's dashboard route directly
+  if (
+    allowedRole &&
+    session.roleKey !== allowedRole &&
+    !(isCentralAdmin && session.roleKey === 'CENTRAL_ADMIN')
+  ) {
+    return (
+      <Layout>
+        <ForbiddenPage />
+      </Layout>
+    );
   }
-  if (requiredPerm && !hasPermission(trueProfile, requiredPerm, trueScope)) {
-    return <DeniedTracker target={location.pathname} />;
+
+  if (requireCentralAdmin && (!isCentralAdmin || session.roleKey !== 'CENTRAL_ADMIN')) {
+    return (
+      <Layout>
+        <ForbiddenPage />
+      </Layout>
+    );
+  }
+  if (navKey && !canAccessNav(role, navKey, effectiveScope)) {
+    return (
+      <Layout>
+        <ForbiddenPage />
+      </Layout>
+    );
+  }
+  if (requiredPerm && !hasPermission(role, requiredPerm, effectiveScope)) {
+    return (
+      <Layout>
+        <ForbiddenPage />
+      </Layout>
+    );
   }
 
   return <Layout>{children}</Layout>;
 };
 
 const SystemStateShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { session } = useApp();
+  const { session, backendHealth } = useApp();
   if (session) {
     return <Layout>{children}</Layout>;
   }
   return (
     <>
-      <div className="demo-banner">
-        <span>
-          <span className="demo-banner-dot" aria-hidden="true" />
-          BFMS PACS PROTOTYPE · DEMO DATA — NOT LIVE GOVERNMENT DATA
-        </span>
-      </div>
+      <BackendStatusBar health={backendHealth} isAuthenticated={false} />
       <div className="auth-page">{children}</div>
     </>
   );
@@ -137,9 +145,50 @@ const DevGatedState: React.FC<{
   return <SystemStateShell>{allowed ? children : <NotFoundPage />}</SystemStateShell>;
 };
 
+const RoleDashboardRedirect: React.FC = () => {
+  const { session, authUser, authLoading } = useApp();
+  if (authLoading) {
+    return (
+      <div className="auth-page" role="status" aria-live="polite">
+        <div className="auth-card" style={{ alignItems: 'center', textAlign: 'center', gap: 10 }}>
+          <div className="login-spinner" aria-hidden="true" />
+          <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--text)' }}>
+            Verifying session...
+          </div>
+        </div>
+      </div>
+    );
+  }
+  if (!session) {
+    return <Navigate to="/login" replace />;
+  }
+  if (authUser?.mustChangePassword === true) {
+    return <Navigate to="/profile/security#change-password" replace />;
+  }
+  return <Navigate to={getDashboardRouteForRole(session.roleKey)} replace />;
+};
+
 const RootRedirect: React.FC = () => {
-  const { session } = useApp();
-  return <Navigate to={session ? '/dashboard' : '/login'} replace />;
+  const { session, authUser, authLoading } = useApp();
+  if (authLoading) {
+    return (
+      <div className="auth-page" role="status" aria-live="polite">
+        <div className="auth-card" style={{ alignItems: 'center', textAlign: 'center', gap: 10 }}>
+          <div className="login-spinner" aria-hidden="true" />
+          <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--text)' }}>
+            Verifying session...
+          </div>
+        </div>
+      </div>
+    );
+  }
+  if (!session) {
+    return <Navigate to="/login" replace />;
+  }
+  if (authUser?.mustChangePassword === true) {
+    return <Navigate to="/profile/security#change-password" replace />;
+  }
+  return <Navigate to={getDashboardRouteForRole(session.roleKey)} replace />;
 };
 
 export default function App() {
@@ -154,9 +203,16 @@ export default function App() {
               <Route path="/reset-password" element={<ResetPasswordPage />} />
               <Route path="/" element={<RootRedirect />} />
 
-              <Route path="/dashboard" element={<ProtectedShell navKey="dashboard"><DashboardPage /></ProtectedShell>} />
-              <Route path="/admin" element={<ProtectedShell requireCentralAdmin requiredPerm="settings:configure"><AdminControlCenterPage /></ProtectedShell>} />
+              <Route path="/dashboard" element={<RoleDashboardRedirect />} />
+              <Route path="/dashboard/central-admin" element={<ProtectedShell navKey="dashboard" allowedRole="CENTRAL_ADMIN"><DashboardPage /></ProtectedShell>} />
+              <Route path="/dashboard/society-admin" element={<ProtectedShell navKey="dashboard" allowedRole="SOCIETY_ADMIN"><DashboardPage /></ProtectedShell>} />
+              <Route path="/dashboard/ceo-drc" element={<ProtectedShell navKey="dashboard" allowedRole="CEO_DRC"><DashboardPage /></ProtectedShell>} />
+              <Route path="/dashboard/district" element={<ProtectedShell navKey="dashboard" allowedRole="DISTRICT_USER"><DashboardPage /></ProtectedShell>} />
+              <Route path="/dashboard/pacs" element={<ProtectedShell navKey="dashboard" allowedRole="PACS_USER"><DashboardPage /></ProtectedShell>} />
+              <Route path="/dashboard/ecourse" element={<ProtectedShell navKey="dashboard" allowedRole="ECOURSE_USER"><DashboardPage /></ProtectedShell>} />
+              <Route path="/dashboard/authorized" element={<ProtectedShell navKey="dashboard" allowedRole="OTHER_USER"><DashboardPage /></ProtectedShell>} />
               <Route path="/role-preview" element={<ProtectedShell requireCentralAdmin><RolePreviewPage /></ProtectedShell>} />
+              <Route path="/admin" element={<ProtectedShell requireCentralAdmin requiredPerm="settings:configure"><AdminControlCenterPage /></ProtectedShell>} />
               <Route path="/profile/security" element={<ProtectedShell><ProfileSecurityPage /></ProtectedShell>} />
               <Route path="/users" element={<ProtectedShell navKey="users" requiredPerm="users:view"><UsersPage /></ProtectedShell>} />
               <Route path="/uploads" element={<ProtectedShell navKey="uploads"><UploadsPage /></ProtectedShell>} />

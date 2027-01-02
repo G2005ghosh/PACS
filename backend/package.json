@@ -17,6 +17,7 @@
     "format:check": "prettier --check --no-error-on-unmatched-pattern \"src/**/*.ts\" \"tests/**/*.ts\"",
     "test": "vitest run",
     "test:integration": "vitest run --config vitest.integration.config.ts",
+    "bootstrap:admin": "tsx src/scripts/bootstrapAdmin.ts",
     "test:watch": "vitest"
   },
   "dependencies": {

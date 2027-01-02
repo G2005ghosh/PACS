@@ -9,8 +9,6 @@ import {
   Lock,
   Building2,
   ScrollText,
-  ChevronDown,
-  ChevronRight,
   LogOut,
   Clock,
   CheckCircle2,
@@ -22,20 +20,14 @@ import {
   Timer,
 } from 'lucide-react';
 import { LAST_ACTIVITY_STORAGE_KEY, useApp } from '../../AppContext';
-import {
-  DEMO_AUTH_ACCOUNTS,
-  LOGIN_ROLE_OPTIONS,
-  MAX_LOCKOUT_ATTEMPTS,
-  getAccountLockoutState,
-} from '../../data/demoAuth';
+import { LOGIN_ROLE_OPTIONS, getDashboardRouteForRole } from '../../constants/roles';
 import type { RoleKey } from '../../types';
 import {
+  BackendStatusBar,
   Badge,
-  DemoDataBanner,
   FieldError,
   Notice,
   PageHeader,
-  PendingTag,
 } from '../../components/UI';
 import {
   createNetworkOfflineError,
@@ -44,13 +36,6 @@ import {
   validateSafeReturnUrl,
 } from '../../utils/errorHandler';
 import { formatAuditTimestampDisplay, parseAuditTimestamp } from '../../utils/dateTime';
-
-function formatCountdown(totalSeconds: number): string {
-  const secs = Math.max(0, Math.floor(totalSeconds));
-  const m = Math.floor(secs / 60);
-  const s = secs % 60;
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
 
 function isStrongPasswordInput(pw: string): boolean {
   return (
@@ -65,40 +50,43 @@ function isStrongPasswordInput(pw: string): boolean {
 export const LoginPage: React.FC = () => {
   const [loginId, setLoginId] = useState('');
   const [password, setPassword] = useState('');
-  const [selectedRole, setSelectedRole] = useState<Exclude<RoleKey, 'OPERATOR_PREVIEW'> | ''>('');
+  const [selectedRole, setSelectedRole] = useState<RoleKey | ''>('');
   const [showPw, setShowPw] = useState(false);
-  const [remember, setRemember] = useState(false);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<{ code?: string; message: string; isOffline?: boolean } | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [showDemoList, setShowDemoList] = useState(false);
-  const [lockoutTick, setLockoutTick] = useState(0);
 
-  const { loginDemo, isDark, toggleTheme, setActiveError, clearActiveError } = useApp();
+  const {
+    loginWithBackend,
+    backendHealth,
+    isDark,
+    toggleTheme,
+    setActiveError,
+    clearActiveError,
+  } = useApp();
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const reason = params.get('reason');
   const safeReturnUrl = validateSafeReturnUrl(params.get('returnUrl'));
 
-  const normalizedLogin = loginId.trim().toLowerCase();
-  const lockoutState = normalizedLogin
-    ? getAccountLockoutState(normalizedLogin)
-    : { isLocked: false, attempts: 0, lockedUntil: 0, remainingMs: 0, remainingSeconds: 0 };
-
-  // Live 1-second countdown while the entered account is locked
+  // Always start with clean empty fields on logout / password change / reset
   useEffect(() => {
-    if (!lockoutState.isLocked) return;
-    const timer = window.setInterval(() => {
-      setLockoutTick((t) => (t + 1) % 10000);
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [lockoutState.isLocked, lockoutTick]);
+    if (reason === 'logout' || reason === 'password_changed' || reason === 'expired') {
+      setLoginId('');
+      setPassword('');
+      setSelectedRole('');
+      setShowPw(false);
+    }
+    return () => {
+      setPassword('');
+    };
+  }, [reason]);
 
-  const attemptLogin = () => {
+  const attemptLogin = async () => {
     const validation: Record<string, string> = {};
-    if (!selectedRole) validation.selectedRole = 'Select your assigned organizational role.';
     if (!loginId.trim()) validation.loginId = 'Enter your unique Login ID.';
-    if (!password.trim()) validation.password = 'Enter your password.';
+    if (!password) validation.password = 'Enter your password.';
+    if (!selectedRole) validation.roleCode = 'Select your assigned role.';
 
     if (Object.keys(validation).length > 0) {
       setFieldErrors(extractFieldErrors(validation));
@@ -110,11 +98,15 @@ export const LoginPage: React.FC = () => {
     setErr(null);
     clearActiveError();
     setLoading(true);
-    window.setTimeout(() => {
-      const res = loginDemo(loginId, password, selectedRole as Exclude<RoleKey, 'OPERATOR_PREVIEW'>);
-      setLoading(false);
-      setLockoutTick((t) => t + 1);
+    try {
+      const res = await loginWithBackend(
+        loginId,
+        password,
+        selectedRole as RoleKey,
+      );
       if (!res.ok) {
+        // Never retain stale password state after a failed login attempt
+        setPassword('');
         if (res.code === 'NETWORK_FAILURE') {
           const netErr = createNetworkOfflineError('/login');
           setActiveError(netErr);
@@ -128,25 +120,27 @@ export const LoginPage: React.FC = () => {
         setErr({ code: res.code, message: res.message });
         return;
       }
+      setLoginId('');
       setPassword('');
-      navigate(safeReturnUrl, { replace: true });
-    }, 320);
+      setSelectedRole('');
+      const roleDashboard = getDashboardRouteForRole(res.session.roleKey);
+      navigate(roleDashboard, { replace: true });
+    } finally {
+      setLoading(false);
+    }
   };
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    attemptLogin();
+    void attemptLogin();
   };
 
   return (
     <>
-      <div className="demo-banner">
-        <span>
-          <span className="demo-banner-dot" aria-hidden="true" />
-          PROTOTYPE-ONLY DEMONSTRATION AUTHENTICATION · DEMO DATA — NOT LIVE GOVERNMENT DATA
-        </span>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span style={{ fontSize: 11, opacity: 0.85 }}>No backend / real passwords / email or SMS connected</span>
+      <BackendStatusBar
+        health={backendHealth}
+        isAuthenticated={false}
+        rightSlot={
           <button
             type="button"
             className="icon-btn"
@@ -157,12 +151,11 @@ export const LoginPage: React.FC = () => {
           >
             {isDark ? <Sun size={14} /> : <Moon size={14} />}
           </button>
-        </div>
-      </div>
+        }
+      />
 
       <div className="auth-page">
         <div className="login-shell">
-          {/* Left Branding Panel */}
           <section className="login-brand-panel" aria-label="Portal overview">
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24 }}>
@@ -176,22 +169,22 @@ export const LoginPage: React.FC = () => {
                 Unified Governance, Monitoring &amp; Operations
               </h1>
               <p style={{ margin: 0, fontSize: 13.5, color: 'rgba(255,255,255,0.86)', lineHeight: 1.55 }}>
-                Single common sign-in for authorized cooperative society administrators, district authorities, PACS operators, and oversight officers. Your role and jurisdiction are resolved automatically from your account profile.
+                Single common sign-in for authorized cooperative society administrators, district authorities, PACS operators, and oversight officers. Your role and jurisdiction are resolved authoritatively from your backend account profile.
               </p>
             </div>
 
             <ul className="login-feature-list">
               <li className="login-feature-item">
                 <span className="login-feature-icon"><ShieldCheck size={16} /></span>
-                <span><strong>Role &amp; Jurisdiction Isolation</strong> — Access limited strictly to your assigned society, district, or PACS.</span>
+                <span><strong>Role &amp; Jurisdiction Isolation</strong> — Access enforced server-side strictly to your assigned society, district, or PACS.</span>
               </li>
               <li className="login-feature-item">
                 <span className="login-feature-icon"><Building2 size={16} /></span>
-                <span><strong>7 Role-Specific Dashboards</strong> — Central, Society, CEO/DRC, District, PACS, e-Course &amp; Custom users.</span>
+                <span><strong>7 Official Role Workspaces</strong> — Central, Society, CEO/DRC, District, PACS, e-Course &amp; Custom users.</span>
               </li>
               <li className="login-feature-item">
                 <span className="login-feature-icon"><ScrollText size={16} /></span>
-                <span><strong>Live Prototype Audit Stream</strong> — Authentication events, lockouts, and access denials captured with secret redaction.</span>
+                <span><strong>Append-Only Security Audit Trail</strong> — Authentication, token rotation, and access denials logged to MongoDB Atlas.</span>
               </li>
             </ul>
 
@@ -200,16 +193,17 @@ export const LoginPage: React.FC = () => {
             </div>
           </section>
 
-          {/* Right Common Sign-In Form */}
           <section className="login-form-panel">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
               <div>
                 <h2 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: 'var(--text)' }}>Sign in to Portal</h2>
                 <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-muted)' }}>
-                  Enter Login ID, Password, and your assigned Role. All three must match your account record.
+                  Enter your Login ID, Password, and select your assigned role.
                 </p>
               </div>
-              <DemoDataBanner label="PROTOTYPE AUTH" />
+              <Badge variant={backendHealth.status === 'ready' ? 'success' : 'warning'}>
+                {backendHealth.status === 'ready' ? 'AUTH LIVE' : backendHealth.status.toUpperCase()}
+              </Badge>
             </div>
 
             {reason === 'expired' && (
@@ -222,28 +216,20 @@ export const LoginPage: React.FC = () => {
             )}
             {reason === 'logout' && (
               <Notice variant="success">
-                <CheckCircle2 size={14} style={{ verticalAlign: 'middle' }} /> You have signed out of the prototype session.
+                <CheckCircle2 size={14} style={{ verticalAlign: 'middle' }} /> You have signed out securely and your session has been revoked.
+              </Notice>
+            )}
+            {reason === 'password_changed' && (
+              <Notice variant="success">
+                <CheckCircle2 size={14} style={{ verticalAlign: 'middle' }} /> Your password was changed successfully. Please sign in with your new password.
               </Notice>
             )}
 
-            {/* Persisted 15-minute Account Lockout Countdown Banner */}
-            {(lockoutState.isLocked || err?.code === 'ACCOUNT_LOCKED') && (
+            {err && err.code === 'ACCOUNT_LOCKED' && (
               <Notice variant="danger">
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                    <ShieldAlert size={15} />
-                    <strong>Account Locked ({MAX_LOCKOUT_ATTEMPTS}/{MAX_LOCKOUT_ATTEMPTS} Failed Attempts)</strong>
-                    {lockoutState.isLocked && (
-                      <Badge variant="danger">
-                        Retry in {formatCountdown(lockoutState.remainingSeconds)}
-                      </Badge>
-                    )}
-                  </div>
-                  <div style={{ fontSize: 12.5 }}>
-                    {err?.code === 'ACCOUNT_LOCKED'
-                      ? err.message
-                      : `Sign-in for ${normalizedLogin} is temporarily locked for 15 minutes due to consecutive failed attempts.`}
-                  </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <ShieldAlert size={15} />
+                  <strong>Account Temporarily Locked:</strong> {err.message}
                 </div>
               </Notice>
             )}
@@ -257,7 +243,7 @@ export const LoginPage: React.FC = () => {
                       <strong>Connectivity Issue (Status 0):</strong> {err.message}
                     </div>
                     <div>
-                      <button type="button" className="btn btn-sm" onClick={attemptLogin}>
+                      <button type="button" className="btn btn-sm" onClick={() => void attemptLogin()}>
                         Retry Connection
                       </button>
                     </div>
@@ -274,54 +260,25 @@ export const LoginPage: React.FC = () => {
                             : ''}
                     </strong>
                     {err.message}
-                    {!lockoutState.isLocked && lockoutState.attempts > 0 && (
-                      <div style={{ fontSize: 12, marginTop: 4 }}>
-                        Failed attempts for <code>{normalizedLogin}</code>: <strong>{lockoutState.attempts}</strong> of{' '}
-                        <strong>{MAX_LOCKOUT_ATTEMPTS}</strong> before 15-minute lockout.
-                      </div>
-                    )}
                   </div>
                 )}
               </Notice>
             )}
 
-            <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }} noValidate>
-              <div className="form-field">
-                <label className="form-label" htmlFor="login-role">
-                  Role Selection <PendingTag label="PROPOSED UX — PENDING APPROVAL" />
-                </label>
-                <select
-                  id="login-role"
-                  className={`select ${fieldErrors.selectedRole ? 'input-invalid' : ''}`}
-                  value={selectedRole}
-                  onChange={(e) => {
-                    setSelectedRole(e.target.value as Exclude<RoleKey, 'OPERATOR_PREVIEW'> | '');
-                    setFieldErrors((prev) => ({ ...prev, selectedRole: '' }));
-                  }}
-                  aria-invalid={Boolean(fieldErrors.selectedRole)}
-                  aria-describedby={fieldErrors.selectedRole ? 'err-login-role' : undefined}
-                  disabled={loading}
-                >
-                  <option value="">-- Select your assigned role --</option>
-                  {LOGIN_ROLE_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>{opt.label}</option>
-                  ))}
-                </select>
-                <FieldError id="err-login-role" error={fieldErrors.selectedRole} />
-              </div>
-
+            <form onSubmit={submit} autoComplete="off" style={{ display: 'flex', flexDirection: 'column', gap: 14 }} noValidate>
               <div className="form-field">
                 <label className="form-label" htmlFor="login-id">Unique Login ID</label>
                 <input
                   id="login-id"
+                  name="loginId"
                   className={`input ${fieldErrors.loginId ? 'input-invalid' : ''}`}
-                  autoComplete="username"
+                  autoComplete="off"
                   value={loginId}
                   onChange={(e) => {
                     setLoginId(e.target.value);
                     setFieldErrors((prev) => ({ ...prev, loginId: '' }));
                   }}
-                  placeholder="Enter your Login ID (e.g. admin.demo)"
+                  placeholder="Enter your Login ID"
                   aria-invalid={Boolean(fieldErrors.loginId)}
                   aria-describedby={fieldErrors.loginId ? 'err-login-id' : undefined}
                   disabled={loading}
@@ -334,9 +291,10 @@ export const LoginPage: React.FC = () => {
                 <div style={{ display: 'flex', gap: 6 }}>
                   <input
                     id="login-pw"
+                    name="password"
                     className={`input ${fieldErrors.password ? 'input-invalid' : ''}`}
                     style={{ flex: 1 }}
-                    autoComplete="current-password"
+                    autoComplete="new-password"
                     type={showPw ? 'text' : 'password'}
                     value={password}
                     onChange={(e) => {
@@ -361,104 +319,43 @@ export const LoginPage: React.FC = () => {
                 <FieldError id="err-login-pw" error={fieldErrors.password} />
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 12.5 }}>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--text-muted)', cursor: 'pointer' }}>
-                  <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-                  <span>Remember device <PendingTag label="PROVISIONAL" /></span>
+              <div className="form-field">
+                <label className="form-label" htmlFor="login-role">
+                  Role Confirmation <span style={{ color: 'var(--danger)' }}>*</span>
                 </label>
+                <select
+                  id="login-role"
+                  className={`select ${fieldErrors.roleCode ? 'input-invalid' : ''}`}
+                  value={selectedRole}
+                  onChange={(e) => {
+                    setSelectedRole(e.target.value as RoleKey | '');
+                    setFieldErrors((prev) => ({ ...prev, roleCode: '' }));
+                  }}
+                  required
+                  aria-invalid={Boolean(fieldErrors.roleCode)}
+                  aria-describedby={fieldErrors.roleCode ? 'err-login-role' : undefined}
+                  disabled={loading}
+                >
+                  <option value="">-- Select your assigned role --</option>
+                  {LOGIN_ROLE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+                <FieldError id="err-login-role" error={fieldErrors.roleCode} />
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', fontSize: 12.5 }}>
                 <Link to="/forgot-password" style={{ fontWeight: 600 }}>Forgot Password?</Link>
               </div>
 
               <button type="submit" className="btn btn-primary" disabled={loading} style={{ minHeight: 44 }}>
-                {loading ? <><span className="login-spinner" aria-hidden="true" /> Verifying (Demo)...</> : <><Lock size={15} /> Secure Login</>}
+                {loading ? <><span className="login-spinner" aria-hidden="true" /> Signing in...</> : <><Lock size={15} /> Secure Login</>}
               </button>
             </form>
 
             <Notice variant="info">
-              <strong>Prototype Notice:</strong> Local fixture authentication is for UI review only and is <strong>not secure</strong> for production use. Passwords are never written to browser storage or audit logs.
+              <strong>Security Notice:</strong> Access tokens are stored strictly in memory and refresh sessions use an HttpOnly cookie. Passwords are never saved to browser storage or logs.
             </Notice>
-
-            {/* Collapsible Prototype Demo Account Reference */}
-            <div className="demo-accounts-box">
-              <button
-                type="button"
-                onClick={() => setShowDemoList((s) => !s)}
-                style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', border: 'none', background: 'transparent', padding: 0, cursor: 'pointer', fontWeight: 700, color: 'var(--primary)', fontSize: 12 }}
-                aria-expanded={showDemoList}
-              >
-                <span>Prototype Demo Accounts (Click to view / autofill)</span>
-                {showDemoList ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-              </button>
-
-              {showDemoList && (
-                <div style={{ marginTop: 8 }}>
-                  {DEMO_AUTH_ACCOUNTS.map((acc) => (
-                    <div key={acc.loginId} className="demo-account-row">
-                      <div>
-                        <code>{acc.loginId}</code> / <code>{acc.demoPasscode}</code>
-                        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                          {acc.roleLabel} {acc.status === 'INACTIVE' ? '· Tests inactive state' : ''}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        style={{ minHeight: 28, padding: '2px 10px', fontSize: 11 }}
-                        onClick={() => {
-                          setLoginId(acc.loginId);
-                          setPassword(acc.demoPasscode);
-                          setSelectedRole(acc.roleKey);
-                          setFieldErrors({});
-                          setErr(null);
-                        }}
-                      >
-                        Fill
-                      </button>
-                    </div>
-                  ))}
-                  <div className="demo-account-row">
-                    <div>
-                      <code>error.demo</code> / <code>any</code>
-                      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Simulates temporary login failure (500-class)</div>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      style={{ minHeight: 28, padding: '2px 10px', fontSize: 11 }}
-                      onClick={() => {
-                        setLoginId('error.demo');
-                        setPassword('demo');
-                        setSelectedRole('CENTRAL_ADMIN');
-                        setFieldErrors({});
-                        setErr(null);
-                      }}
-                    >
-                      Fill
-                    </button>
-                  </div>
-                  <div className="demo-account-row">
-                    <div>
-                      <code>network.demo</code> / <code>any</code>
-                      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Simulates offline / network error (status 0)</div>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      style={{ minHeight: 28, padding: '2px 10px', fontSize: 11 }}
-                      onClick={() => {
-                        setLoginId('network.demo');
-                        setPassword('demo');
-                        setSelectedRole('CENTRAL_ADMIN');
-                        setFieldErrors({});
-                        setErr(null);
-                      }}
-                    >
-                      Fill
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
           </section>
         </div>
       </div>
@@ -468,52 +365,50 @@ export const LoginPage: React.FC = () => {
 
 export const ForgotPasswordPage: React.FC = () => {
   const [loginId, setLoginId] = useState('');
-  const [otp, setOtp] = useState('');
-  const [step, setStep] = useState<'request' | 'verify'>('request');
+  const [submitting, setSubmitting] = useState(false);
+  const [resultMsg, setResultMsg] = useState<string | null>(null);
+  const [errMsg, setErrMsg] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const { isDark, toggleTheme } = useApp();
-  const navigate = useNavigate();
+  const { forgotPasswordWithBackend, backendHealth, isDark, toggleTheme } = useApp();
 
-  const requestReset = (e: React.FormEvent) => {
+  const requestReset = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!loginId.trim()) {
-      setFieldErrors({ loginId: 'Please enter your Login ID or registered email.' });
+      setFieldErrors({ loginId: 'Please enter your Login ID.' });
       return;
     }
     setFieldErrors({});
-    setStep('verify');
-  };
-
-  const verifyOtp = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (otp.trim().length < 4) {
-      setFieldErrors({ otp: 'Enter any 4+ digit demo verification code (no real SMS/email is sent).' });
-      return;
+    setErrMsg(null);
+    setSubmitting(true);
+    try {
+      const res = await forgotPasswordWithBackend(loginId.trim());
+      if (!res.ok) {
+        setErrMsg(res.message);
+        return;
+      }
+      setResultMsg(res.message);
+    } finally {
+      setSubmitting(false);
     }
-    setFieldErrors({});
-    const cleanTarget = loginId.trim().toLowerCase();
-    navigate(`/reset-password?loginId=${encodeURIComponent(cleanTarget)}`, {
-      state: { loginId: cleanTarget },
-    });
   };
 
   return (
     <>
-      <div className="demo-banner">
-        <span>
-          <span className="demo-banner-dot" aria-hidden="true" />
-          DEMO DATA — NOT LIVE GOVERNMENT DATA · Password Recovery Preview
-        </span>
-        <button
-          type="button"
-          className="icon-btn"
-          style={{ width: 28, height: 28 }}
-          onClick={toggleTheme}
-          aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-        >
-          {isDark ? <Sun size={14} /> : <Moon size={14} />}
-        </button>
-      </div>
+      <BackendStatusBar
+        health={backendHealth}
+        isAuthenticated={false}
+        rightSlot={
+          <button
+            type="button"
+            className="icon-btn"
+            style={{ width: 28, height: 28 }}
+            onClick={toggleTheme}
+            aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+          >
+            {isDark ? <Sun size={14} /> : <Moon size={14} />}
+          </button>
+        }
+      />
       <div className="auth-page">
         <div className="auth-card">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
@@ -522,20 +417,29 @@ export const ForgotPasswordPage: React.FC = () => {
               <div>
                 <h2 style={{ margin: 0, fontSize: 19, color: 'var(--text)' }}>Password Recovery</h2>
                 <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                  Delivery channel <PendingTag label="UQ-09" />
+                  Account recovery request
                 </div>
               </div>
             </div>
-            <DemoDataBanner label="PROTOTYPE" />
+            <Badge variant="info">API CONNECTED</Badge>
           </div>
 
-          {step === 'request' ? (
-            <form onSubmit={requestReset} style={{ display: 'flex', flexDirection: 'column', gap: 12 }} noValidate>
+          {errMsg && <Notice variant="danger">{errMsg}</Notice>}
+
+          {resultMsg ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <Notice variant="success">{resultMsg}</Notice>
+              <Link to="/reset-password" className="btn btn-primary" style={{ textAlign: 'center', textDecoration: 'none' }}>
+                Have a Reset Token? Continue
+              </Link>
+            </div>
+          ) : (
+            <form onSubmit={(e) => void requestReset(e)} style={{ display: 'flex', flexDirection: 'column', gap: 12 }} noValidate>
               <p style={{ margin: 0, fontSize: 13, color: 'var(--text-muted)' }}>
                 Enter your Login ID. For security, this portal never confirms whether a specific account exists.
               </p>
               <div className="form-field">
-                <label className="form-label" htmlFor="fp-id">Login ID or Email</label>
+                <label className="form-label" htmlFor="fp-id">Login ID</label>
                 <input
                   id="fp-id"
                   className={`input ${fieldErrors.loginId ? 'input-invalid' : ''}`}
@@ -544,34 +448,15 @@ export const ForgotPasswordPage: React.FC = () => {
                     setLoginId(e.target.value);
                     setFieldErrors({});
                   }}
-                  placeholder="e.g. du.eastport"
+                  placeholder="Enter your Login ID"
                   autoComplete="username"
+                  disabled={submitting}
                 />
                 <FieldError error={fieldErrors.loginId} />
               </div>
-              <button type="submit" className="btn btn-primary">Send Recovery Request (Simulated)</button>
-            </form>
-          ) : (
-            <form onSubmit={verifyOtp} style={{ display: 'flex', flexDirection: 'column', gap: 12 }} noValidate>
-              <Notice variant="success">
-                If a matching account exists, a single-use recovery code would be sent (generic anti-enumeration message — simulated only).
-              </Notice>
-              <div className="form-field">
-                <label className="form-label" htmlFor="fp-otp">Demo Verification Code</label>
-                <input
-                  id="fp-otp"
-                  className={`input ${fieldErrors.otp ? 'input-invalid' : ''}`}
-                  value={otp}
-                  onChange={(e) => {
-                    setOtp(e.target.value);
-                    setFieldErrors({});
-                  }}
-                  placeholder="Enter any 4–6 digits (demo)"
-                  autoComplete="one-time-code"
-                />
-                <FieldError error={fieldErrors.otp} />
-              </div>
-              <button type="submit" className="btn btn-primary">Verify &amp; Continue (Demo)</button>
+              <button type="submit" className="btn btn-primary" disabled={submitting}>
+                {submitting ? 'Submitting...' : 'Send Recovery Request'}
+              </button>
             </form>
           )}
           <Link to="/login" style={{ fontSize: 13, fontWeight: 600 }}>← Back to Login</Link>
@@ -582,35 +467,27 @@ export const ForgotPasswordPage: React.FC = () => {
 };
 
 export const ResetPasswordPage: React.FC = () => {
-  const location = useLocation();
   const [params] = useSearchParams();
-  const stateLoginId = (location.state as { loginId?: string } | null)?.loginId ?? '';
-  const queryLoginId = params.get('loginId') ?? '';
-  const initialTargetLoginId = (stateLoginId || queryLoginId).trim().toLowerCase();
+  const initialToken = params.get('token') ?? '';
 
-  const [targetLoginId, setTargetLoginId] = useState(initialTargetLoginId);
+  const [resetToken, setResetToken] = useState(initialToken);
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(false);
   const [errMsg, setErrMsg] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const { resetPasswordDemo, isDark, toggleTheme } = useApp();
-
-  useEffect(() => {
-    if (initialTargetLoginId && !targetLoginId) {
-      setTargetLoginId(initialTargetLoginId);
-    }
-  }, [initialTargetLoginId, targetLoginId]);
+  const { resetPasswordWithBackend, backendHealth, isDark, toggleTheme } = useApp();
 
   const longOk = pw.length >= 10;
   const mixOk = /[A-Z]/.test(pw) && /[a-z]/.test(pw) && /\d/.test(pw) && /[^A-Za-z0-9]/.test(pw);
   const matchOk = pw.length > 0 && pw === pw2;
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const errs: Record<string, string> = {};
-    if (!targetLoginId.trim()) {
-      errs.targetLoginId = 'Enter the target Login ID for this recovery request.';
+    if (resetToken.trim().length < 16) {
+      errs.resetToken = 'Enter a valid password reset token (at least 16 characters).';
     }
     if (!longOk || !mixOk) {
       errs.pw = 'Password must be at least 10 characters with uppercase, lowercase, digit, and symbol.';
@@ -623,35 +500,41 @@ export const ResetPasswordPage: React.FC = () => {
       return;
     }
 
-    const res = resetPasswordDemo(targetLoginId.trim().toLowerCase(), pw);
-    if (!res.ok) {
-      setErrMsg(res.message);
-      return;
+    setSubmitting(true);
+    try {
+      const res = await resetPasswordWithBackend(resetToken.trim(), pw);
+      if (!res.ok) {
+        setErrMsg(res.message);
+        return;
+      }
+      setErrMsg('');
+      setFieldErrors({});
+      setResetToken('');
+      setPw('');
+      setPw2('');
+      setDone(true);
+    } finally {
+      setSubmitting(false);
     }
-    setErrMsg('');
-    setFieldErrors({});
-    setPw('');
-    setPw2('');
-    setDone(true);
   };
 
   return (
     <>
-      <div className="demo-banner">
-        <span>
-          <span className="demo-banner-dot" aria-hidden="true" />
-          DEMO DATA — NOT LIVE GOVERNMENT DATA · Reset Password Preview
-        </span>
-        <button
-          type="button"
-          className="icon-btn"
-          style={{ width: 28, height: 28 }}
-          onClick={toggleTheme}
-          aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-        >
-          {isDark ? <Sun size={14} /> : <Moon size={14} />}
-        </button>
-      </div>
+      <BackendStatusBar
+        health={backendHealth}
+        isAuthenticated={false}
+        rightSlot={
+          <button
+            type="button"
+            className="icon-btn"
+            style={{ width: 28, height: 28 }}
+            onClick={toggleTheme}
+            aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+          >
+            {isDark ? <Sun size={14} /> : <Moon size={14} />}
+          </button>
+        }
+      />
       <div className="auth-page">
         <div className="auth-card">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
@@ -659,10 +542,10 @@ export const ResetPasswordPage: React.FC = () => {
               <div className="brand-mark">BP</div>
               <div>
                 <h2 style={{ margin: 0, fontSize: 19, color: 'var(--text)' }}>Set New Password</h2>
-                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>In-memory prototype override only</div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Single-use 30-minute reset token</div>
               </div>
             </div>
-            <DemoDataBanner label="PROTOTYPE" />
+            <Badge variant="info">API CONNECTED</Badge>
           </div>
 
           {errMsg && <Notice variant="danger">{errMsg}</Notice>}
@@ -670,25 +553,26 @@ export const ResetPasswordPage: React.FC = () => {
           {done ? (
             <Notice variant="success">
               <div>
-                Password update simulated for <code>{targetLoginId}</code> (in-memory only, never stored in browser storage or logs). In production, all active sessions are revoked (<code>tokenVersion++</code>).
+                Password updated successfully. All active sessions have been revoked. Please sign in with your new password.
               </div>
             </Notice>
           ) : (
-            <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }} noValidate>
+            <form onSubmit={(e) => void submit(e)} style={{ display: 'flex', flexDirection: 'column', gap: 12 }} noValidate>
               <div className="form-field">
-                <label className="form-label" htmlFor="rp-login-id">Target Login ID</label>
+                <label className="form-label" htmlFor="rp-token">Reset Token</label>
                 <input
-                  id="rp-login-id"
-                  className={`input ${fieldErrors.targetLoginId ? 'input-invalid' : ''}`}
-                  value={targetLoginId}
+                  id="rp-token"
+                  className={`input ${fieldErrors.resetToken ? 'input-invalid' : ''}`}
+                  value={resetToken}
                   onChange={(e) => {
-                    setTargetLoginId(e.target.value);
-                    setFieldErrors((p) => ({ ...p, targetLoginId: '' }));
+                    setResetToken(e.target.value);
+                    setFieldErrors((p) => ({ ...p, resetToken: '' }));
                   }}
-                  placeholder="e.g. du.eastport"
-                  readOnly={Boolean(initialTargetLoginId)}
+                  placeholder="Paste single-use reset token"
+                  autoComplete="off"
+                  disabled={submitting}
                 />
-                <FieldError error={fieldErrors.targetLoginId} />
+                <FieldError error={fieldErrors.resetToken} />
               </div>
 
               <div className="form-field">
@@ -703,6 +587,7 @@ export const ResetPasswordPage: React.FC = () => {
                     setPw(e.target.value);
                     setFieldErrors((p) => ({ ...p, pw: '' }));
                   }}
+                  disabled={submitting}
                 />
                 <FieldError error={fieldErrors.pw} />
               </div>
@@ -718,6 +603,7 @@ export const ResetPasswordPage: React.FC = () => {
                     setPw2(e.target.value);
                     setFieldErrors((p) => ({ ...p, pw2: '' }));
                   }}
+                  disabled={submitting}
                 />
                 <FieldError error={fieldErrors.pw2} />
               </div>
@@ -725,9 +611,11 @@ export const ResetPasswordPage: React.FC = () => {
                 <span style={{ color: longOk ? 'var(--success)' : 'var(--text-muted)' }}>• Minimum 10 characters (policy configurable)</span>
                 <span style={{ color: mixOk ? 'var(--success)' : 'var(--text-muted)' }}>• Uppercase, lowercase, digit &amp; symbol</span>
                 <span style={{ color: matchOk ? 'var(--success)' : 'var(--text-muted)' }}>• Passwords match</span>
-                <span style={{ color: 'var(--text-soft)' }}>• Cannot reuse last 5 passwords (server-side in prod)</span>
+                <span style={{ color: 'var(--text-soft)' }}>• Cannot reuse last 5 passwords (server-side enforced)</span>
               </div>
-              <button type="submit" className="btn btn-primary">Update Password (Demo)</button>
+              <button type="submit" className="btn btn-primary" disabled={submitting}>
+                {submitting ? 'Updating...' : 'Reset Password'}
+              </button>
             </form>
           )}
           <Link to="/login" style={{ fontSize: 13, fontWeight: 600 }}>← Back to Login</Link>
@@ -741,13 +629,13 @@ export const ProfileSecurityPage: React.FC = () => {
   const {
     session,
     role,
-    roleKey,
     effectiveScope,
     sessionTimeoutMinutes,
     reportingPeriod,
-    logoutDemo,
-    expireSessionDemo,
-    changePasswordDemo,
+    logoutWithBackend,
+    changePasswordWithBackend,
+    listSessionsWithBackend,
+    revokeSessionWithBackend,
     notify,
     devToolsEnabled,
     canToggleDevTools,
@@ -763,10 +651,39 @@ export const ProfileSecurityPage: React.FC = () => {
   const [confirmPw, setConfirmPw] = useState('');
   const [pwErrors, setPwErrors] = useState<Record<string, string>>({});
   const [pwResult, setPwResult] = useState<{ ok: boolean; message: string } | null>(null);
-  const [sessions, setSessions] = useState([
-    { id: 's1', device: 'Chrome · Windows Desktop (Current)', ip: '10.0.0.12 (demo)', lastActive: 'Active now' },
-    { id: 's2', device: 'Edge · Office Tablet', ip: '10.0.0.48 (demo)', lastActive: '2 hrs ago' },
-  ]);
+  const [pwSubmitting, setPwSubmitting] = useState(false);
+  const [sessions, setSessions] = useState<
+    Array<{ id: string; device: string; ip: string; lastActive: string; isCurrent?: boolean }>
+  >([]);
+  const [sessionsLoading, setSessionsLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    setSessionsLoading(true);
+    void listSessionsWithBackend()
+      .then((rows) => {
+        if (!active) return;
+        setSessions(
+          rows.map((s) => ({
+            id: s.id,
+            device: s.isCurrent ? `${s.userAgent} (Current)` : s.userAgent,
+            ip: s.ipAddress,
+            lastActive: formatAuditTimestampDisplay(s.lastActivityAt).displayDateTime,
+            isCurrent: s.isCurrent,
+          })),
+        );
+      })
+      .catch(() => {
+        if (!active) return;
+        setSessions([]);
+      })
+      .finally(() => {
+        if (active) setSessionsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [listSessionsWithBackend]);
 
   useEffect(() => {
     if (location.hash === '#change-password') {
@@ -791,7 +708,7 @@ export const ProfileSecurityPage: React.FC = () => {
     setHighlightChangePw(false);
   }, [location.hash]);
 
-  const longOk = newPw.length >= 10;
+  const longOk = newPw.length >= 10 && newPw.length <= 128;
   const mixOk = isStrongPasswordInput(newPw);
   const diffOk = newPw.length > 0 && newPw !== currentPw;
   const matchOk = newPw.length > 0 && newPw === confirmPw;
@@ -830,13 +747,13 @@ export const ProfileSecurityPage: React.FC = () => {
     }
   })();
 
-  const handlePasswordChange = (e: React.FormEvent) => {
+  const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
     setPwResult(null);
     const errs: Record<string, string> = {};
-    if (!currentPw) errs.currentPw = 'Enter your current demonstration password.';
-    if (!longOk || !mixOk) {
-      errs.newPw = 'New password must be at least 10 characters with uppercase, lowercase, digit, and symbol.';
+    if (!currentPw) errs.currentPw = 'Enter your current password.';
+    if (!longOk) {
+      errs.newPw = 'New password must be between 10 and 128 characters.';
     } else if (currentPw && newPw === currentPw) {
       errs.newPw = 'New password must differ from your current password.';
     }
@@ -848,13 +765,19 @@ export const ProfileSecurityPage: React.FC = () => {
       return;
     }
 
-    const res = changePasswordDemo(currentPw, newPw);
-    setPwErrors({});
-    setPwResult(res);
-    if (res.ok) {
-      setCurrentPw('');
-      setNewPw('');
-      setConfirmPw('');
+    setPwSubmitting(true);
+    try {
+      const res = await changePasswordWithBackend(currentPw, newPw);
+      setPwErrors({});
+      setPwResult(res);
+      if (res.ok) {
+        setCurrentPw('');
+        setNewPw('');
+        setConfirmPw('');
+        navigate('/login?reason=password_changed', { replace: true });
+      }
+    } finally {
+      setPwSubmitting(false);
     }
   };
 
@@ -862,36 +785,25 @@ export const ProfileSecurityPage: React.FC = () => {
     <>
       <PageHeader
         title="Profile & Session Security"
-        subtitle={`Signed in as ${session?.fullName ?? 'Demo User'} (${session?.loginId ?? '—'}) · ${role.label}`}
+        subtitle={`Signed in as ${session?.fullName ?? 'Authenticated User'} (${session?.loginId ?? '—'}) · ${role.label}`}
         actions={
           <>
-            <DemoDataBanner />
-            {roleKey === 'OPERATOR_PREVIEW' && <PendingTag label="PROVISIONAL / PENDING APPROVAL" />}
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => {
-                expireSessionDemo(true);
-                navigate('/session-expired?returnUrl=%2Fprofile%2Fsecurity');
-              }}
-            >
-              <Clock size={14} /> Simulate Session Expired
-            </button>
+            <Badge variant="success">LIVE AUTH</Badge>
             <button
               type="button"
               className="btn btn-danger btn-sm"
               onClick={() => {
-                logoutDemo('Signed out of prototype demo session.');
-                navigate('/login?reason=logout');
+                void logoutWithBackend(false, 'Signed out successfully.').then(() => {
+                  navigate('/login?reason=logout');
+                });
               }}
             >
-              <LogOut size={14} /> Sign Out (Demo)
+              <LogOut size={14} /> Sign Out
             </button>
           </>
         }
       />
 
-      {/* Active Session Metadata Summary Card */}
       <div className="card">
         <div className="card-header">
           <h3 className="card-title"><ShieldCheck size={15} style={{ verticalAlign: 'middle' }} /> Active Session Metadata</h3>
@@ -910,7 +822,7 @@ export const ProfileSecurityPage: React.FC = () => {
             <div style={{ marginTop: 4, fontWeight: 700, color: 'var(--text)' }}>
               <code>{session?.sessionRef ?? '—'}</code>
             </div>
-            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>Non-secret audit correlation ID</div>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>Backend session identifier</div>
           </div>
           <div style={{ padding: 12, border: '1px solid var(--border)', borderRadius: 8, background: 'var(--surface-alt)' }}>
             <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-soft)', textTransform: 'uppercase' }}>Inactivity Timeout</div>
@@ -936,7 +848,7 @@ export const ProfileSecurityPage: React.FC = () => {
             </div>
           </div>
           <div style={{ padding: 12, border: '1px solid var(--border)', borderRadius: 8, background: 'var(--surface-alt)' }}>
-            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-soft)', textTransform: 'uppercase' }}>Last Activity / Session Expiry Reference (IST)</div>
+            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-soft)', textTransform: 'uppercase' }}>Last Activity / Timeout Reference (IST)</div>
             <div style={{ marginTop: 4, fontWeight: 700, color: 'var(--text)' }}>
               {lastActivityInfo.activityLabel}
             </div>
@@ -956,8 +868,8 @@ export const ProfileSecurityPage: React.FC = () => {
           className={`card ${highlightChangePw ? 'section-target-highlight' : ''}`}
         >
           <div className="card-header">
-            <h3 className="card-title"><KeyRound size={15} style={{ verticalAlign: 'middle' }} /> Change Password (Demo)</h3>
-            <Badge variant="info">IN-MEMORY VERIFIED</Badge>
+            <h3 className="card-title"><KeyRound size={15} style={{ verticalAlign: 'middle' }} /> Change Password</h3>
+            <Badge variant="success">LIVE API</Badge>
           </div>
 
           {pwResult && (
@@ -966,7 +878,7 @@ export const ProfileSecurityPage: React.FC = () => {
             </div>
           )}
 
-          <form onSubmit={handlePasswordChange} style={{ display: 'flex', flexDirection: 'column', gap: 11 }} noValidate>
+          <form onSubmit={(e) => void handlePasswordChange(e)} style={{ display: 'flex', flexDirection: 'column', gap: 11 }} noValidate>
             <div className="form-field">
               <label className="form-label" htmlFor="ps-curr">Current Password</label>
               <input
@@ -980,7 +892,7 @@ export const ProfileSecurityPage: React.FC = () => {
                   setCurrentPw(e.target.value);
                   setPwErrors((p) => ({ ...p, currentPw: '' }));
                 }}
-                placeholder="Enter current prototype passcode"
+                placeholder="Enter current password"
               />
               <FieldError error={pwErrors.currentPw} />
             </div>
@@ -1018,43 +930,53 @@ export const ProfileSecurityPage: React.FC = () => {
             </div>
 
             <div style={{ fontSize: 12, display: 'flex', flexDirection: 'column', gap: 3, padding: '8px 10px', borderRadius: 6, background: 'var(--surface-alt)', border: '1px solid var(--border)' }}>
-              <span style={{ color: longOk ? 'var(--success)' : 'var(--text-muted)' }}>• At least 10 characters</span>
-              <span style={{ color: mixOk ? 'var(--success)' : 'var(--text-muted)' }}>• Uppercase, lowercase, digit &amp; symbol</span>
+              <span style={{ color: longOk ? 'var(--success)' : 'var(--text-muted)' }}>• Between 10 and 128 characters</span>
+              <span style={{ color: mixOk ? 'var(--success)' : 'var(--text-muted)' }}>• Recommended: uppercase, lowercase, digit &amp; symbol</span>
               <span style={{ color: diffOk ? 'var(--success)' : 'var(--text-muted)' }}>• Different from current password</span>
               <span style={{ color: matchOk ? 'var(--success)' : 'var(--text-muted)' }}>• Confirmation matches new password</span>
             </div>
 
-            <button type="submit" className="btn btn-primary">Update Password (Demo)</button>
+            <button type="submit" className="btn btn-primary" disabled={pwSubmitting}>
+              {pwSubmitting ? 'Updating...' : 'Update Password'}
+            </button>
           </form>
         </div>
 
         <div className="card">
           <div className="card-header">
-            <h3 className="card-title"><ShieldCheck size={15} style={{ verticalAlign: 'middle' }} /> Active Sessions (FR-085)</h3>
+            <h3 className="card-title"><ShieldCheck size={15} style={{ verticalAlign: 'middle' }} /> Active Sessions</h3>
             <Badge variant="neutral">TIMEOUT {sessionTimeoutMinutes}m</Badge>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {sessions.map((s) => (
+            {sessionsLoading && <Badge variant="neutral">Loading active sessions...</Badge>}
+            {!sessionsLoading && sessions.map((s) => (
               <div key={s.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: 10, border: '1px solid var(--border)', borderRadius: 6, gap: 10, flexWrap: 'wrap', background: 'var(--surface-alt)' }}>
                 <div>
                   <div style={{ fontWeight: 600 }}><Laptop size={14} style={{ verticalAlign: 'middle' }} /> {s.device}</div>
                   <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                    {s.ip} · {s.lastActive} {s.id === 's1' && session?.sessionRef ? `· ${session.sessionRef}` : ''}
+                    {s.ip} · {s.lastActive}
                   </div>
                 </div>
                 <button
                   type="button"
                   className="btn btn-sm"
                   onClick={() => {
-                    setSessions((prev) => prev.filter((x) => x.id !== s.id));
-                    notify('Simulated: Session revoked.');
+                    void revokeSessionWithBackend(s.id)
+                      .then(() => {
+                        setSessions((prev) => prev.filter((x) => x.id !== s.id));
+                        notify('Session revoked.');
+                        if (s.isCurrent) {
+                          void logoutWithBackend(false).then(() => navigate('/login?reason=logout'));
+                        }
+                      })
+                      .catch(() => notify('Failed to revoke session.'));
                   }}
                 >
                   Revoke
                 </button>
               </div>
             ))}
-            {sessions.length === 0 && <Badge variant="neutral">No active demo sessions</Badge>}
+            {!sessionsLoading && sessions.length === 0 && <Badge variant="neutral">No active sessions</Badge>}
           </div>
         </div>
       </div>
@@ -1062,14 +984,14 @@ export const ProfileSecurityPage: React.FC = () => {
       {canToggleDevTools && (
         <div className="card">
           <div className="card-header">
-            <h3 className="card-title"><SlidersHorizontal size={15} style={{ verticalAlign: 'middle' }} /> Developer Testing Controls (Local Dev Environment Only)</h3>
+            <h3 className="card-title"><SlidersHorizontal size={15} style={{ verticalAlign: 'middle' }} /> Developer Diagnostics (Local Dev Only)</h3>
             <Badge variant="pending">DEV ONLY</Badge>
           </div>
           <div className="dev-toggle-row">
             <div>
-              <div style={{ fontWeight: 600, fontSize: 13 }}>Enable Header State Previews (403 / 404 / 500 / 409 / 423 / Offline)</div>
+              <div style={{ fontWeight: 600, fontSize: 13 }}>Enable Header Error State Diagnostics (403 / 404 / 500 / 409 / 423 / Offline)</div>
               <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                Hidden from ordinary user accounts by default. Enabling exposes the Developer State Previews popover in the header.
+                Disabled by default and excluded from production builds.
               </div>
             </div>
             <button
@@ -1077,7 +999,7 @@ export const ProfileSecurityPage: React.FC = () => {
               className={`btn btn-sm ${devToolsEnabled ? 'btn-primary' : ''}`}
               onClick={() => {
                 setDevToolsEnabled(!devToolsEnabled);
-                notify(!devToolsEnabled ? 'Developer State Previews enabled in header.' : 'Developer State Previews hidden.');
+                notify(!devToolsEnabled ? 'Developer diagnostics enabled in header.' : 'Developer diagnostics hidden.');
               }}
               aria-pressed={devToolsEnabled}
             >

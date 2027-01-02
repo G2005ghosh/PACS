@@ -22,19 +22,9 @@ const OPERATIONAL_PACS_NAVS: ReadonlySet<NavKey> = new Set([
   'audit-logs',
 ]);
 
-const OPERATOR_FORBIDDEN_NAVS: ReadonlySet<NavKey> = new Set([
-  'users',
-  'settings',
-  'audit-logs',
-]);
-
 export function normalizeOrgName(value?: string | null): string {
   if (!value || typeof value !== 'string') return '';
-  return value
-    .replace(/\s*\(demo\)\s*/gi, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase();
+  return value.replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
 function matchesOrgValue(a?: string | null, b?: string | null): boolean {
@@ -149,10 +139,6 @@ export function canAccessNav(
 
   const effectiveScope = scope === undefined ? role.scope : scope;
   if (effectiveScope !== undefined && isScopeEmpty(effectiveScope)) {
-    return false;
-  }
-
-  if (role.key === 'OPERATOR_PREVIEW' && OPERATOR_FORBIDDEN_NAVS.has(navKey)) {
     return false;
   }
 

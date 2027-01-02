@@ -702,8 +702,6 @@ function inferEventTypeFallback(action: string): AuditEventType {
   if (upper.includes('UNAUTHORIZED') || upper.includes('DENIED') || upper.includes('FORBIDDEN')) {
     return 'ACCESS_DENIED';
   }
-  if (upper.includes('PREVIEW_ENTER')) return 'PREVIEW_ENTER';
-  if (upper.includes('PREVIEW_EXIT')) return 'PREVIEW_EXIT';
   return 'SYSTEM_ACTION';
 }
 

@@ -448,22 +448,19 @@ describe('Live Prototype-Local Audit Service', () => {
     const expClearIdx = expireSlice.indexOf('setSession(null)');
     assert.ok(expEmitIdx > 0 && expClearIdx > expEmitIdx, 'SESSION_EXPIRED must be emitted before setSession(null)');
 
-    // Verified changePasswordDemo (FAILED + SUCCESS)
-    const changePwIdx = src.indexOf('const changePasswordDemo = useCallback(');
+    // Real backend changePasswordWithBackend & resetPasswordWithBackend (demo auth removed)
+    const changePwIdx = src.indexOf('const changePasswordWithBackend = useCallback(');
     assert.ok(changePwIdx > 0);
-    const resetPwIdx = src.indexOf('const resetPasswordDemo = useCallback(');
-    assert.ok(resetPwIdx > changePwIdx);
-    const changePwSlice = src.slice(changePwIdx, resetPwIdx);
-    assert.match(changePwSlice, /verifyDemoPasscode\(/);
-    assert.match(changePwSlice, /eventType:\s*'PASSWORD_CHANGE'/);
-    assert.match(changePwSlice, /outcome:\s*'FAILED'/);
-    assert.match(changePwSlice, /outcome:\s*'SUCCESS'/);
-    assert.match(changePwSlice, /setPrototypePasscodeOverride\(/);
+    const changePwSlice = src.slice(changePwIdx, changePwIdx + 700);
+    assert.match(changePwSlice, /authApi\.changePassword\(/);
 
-    // Target-tracked resetPasswordDemo
-    const resetPwSlice = src.slice(resetPwIdx, resetPwIdx + 1400);
-    assert.match(resetPwSlice, /eventType:\s*'PASSWORD_RESET'/);
-    assert.match(resetPwSlice, /loginId:\s*targetId/);
-    assert.match(resetPwSlice, /recordRef:\s*targetId/);
+    const resetPwIdx = src.indexOf('const resetPasswordWithBackend = useCallback(');
+    assert.ok(resetPwIdx > 0);
+    const resetPwSlice = src.slice(resetPwIdx, resetPwIdx + 700);
+    assert.match(resetPwSlice, /authApi\.resetPassword\(/);
+
+    // Demo stubs must not call verifyDemoPasscode or setPrototypePasscodeOverride
+    assert.doesNotMatch(src, /verifyDemoPasscode\(/);
+    assert.doesNotMatch(src, /setPrototypePasscodeOverride\(/);
   });
 });

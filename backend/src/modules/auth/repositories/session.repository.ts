@@ -220,7 +220,7 @@ export function createSessionRepository(getConnection: AuthConnectionProvider): 
               replacedBySessionId: child._id,
             },
           },
-          { new: true },
+          { returnDocument: 'after' },
         ).exec();
       } catch (err) {
         await Session.deleteOne({ _id: child._id })

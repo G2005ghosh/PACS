@@ -16,14 +16,22 @@ import { createRoleRepository } from '../../src/modules/rbac/repositories/role.r
 import { createScopeService } from '../../src/modules/rbac/scope/scopeService.js';
 import { createRbacService } from '../../src/modules/rbac/services/rbac.service.js';
 import type { AuthenticatedPrincipal } from '../../src/types/auth.js';
-import { createSilentLogger, getIntegrationEnv, isTcpReachable } from './helpers.js';
+import { redactUri } from '../../src/utils/redact.js';
+import {
+  assertSafeIntegrationMongoTarget,
+  createSilentLogger,
+  getIntegrationEnv,
+  isTcpReachable,
+} from './helpers.js';
 
 const envConfig = getIntegrationEnv();
+assertSafeIntegrationMongoTarget(envConfig.mongoUri, envConfig.mongoDatabaseName);
+
 const mongoReachable = await isTcpReachable(envConfig.mongoUri, 1500);
 
 if (!mongoReachable && envConfig.requireLiveMongo) {
   throw new Error(
-    `INTEGRATION_REQUIRE_MONGO=true but MongoDB is unreachable at ${envConfig.mongoUri}`,
+    `INTEGRATION_REQUIRE_MONGO=true but MongoDB is unreachable at ${redactUri(envConfig.mongoUri)}`,
   );
 }
 
@@ -38,8 +46,13 @@ describe.skipIf(!mongoReachable)(
     let getConnection: AuthConnectionProvider;
 
     beforeAll(async () => {
+      assertSafeIntegrationMongoTarget(envConfig.mongoUri, envConfig.mongoDatabaseName);
       dbManager = createDatabaseManager({
-        env: { MONGODB_URI: envConfig.mongoUri, NODE_ENV: 'development' },
+        env: {
+          MONGODB_URI: envConfig.mongoUri,
+          MONGODB_DATABASE_NAME: envConfig.mongoDatabaseName,
+          NODE_ENV: 'development',
+        },
         logger,
       });
       await dbManager.connect();
@@ -47,6 +60,7 @@ describe.skipIf(!mongoReachable)(
       if (rawConn === null || rawConn.readyState !== 1) {
         throw new Error('Failed to establish live MongoDB connection');
       }
+      assertSafeIntegrationMongoTarget(envConfig.mongoUri, rawConn.db?.databaseName);
       connection = rawConn as unknown as Connection;
       getConnection = () => dbManager.getConnection();
 
@@ -65,6 +79,7 @@ describe.skipIf(!mongoReachable)(
     });
 
     beforeEach(async () => {
+      assertSafeIntegrationMongoTarget(envConfig.mongoUri, connection.db?.databaseName);
       const collections = await connection.db!.listCollections().toArray();
       for (const col of collections) {
         if (!col.name.startsWith('system.')) {

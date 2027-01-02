@@ -793,6 +793,21 @@ export function buildScopeFilter(
     case 'departments':
       return buildDepartmentsScopeFilter(scopeContext);
 
+    case 'audit_logs':
+      if (scopeContext.type === 'ALL' && scopeContext.roleCode === 'CENTRAL_ADMIN') {
+        return {};
+      }
+      if (scopeContext.type === 'DISTRICT' && scopeContext.districtId !== null) {
+        return { districtId: toRequiredObjectId(scopeContext.districtId, 'districtId') };
+      }
+      if (scopeContext.type === 'SOCIETY' && scopeContext.societyId !== null) {
+        return { societyId: toRequiredObjectId(scopeContext.societyId, 'societyId') };
+      }
+      if (scopeContext.type === 'PACS' && scopeContext.pacsId !== null) {
+        return { pacsId: toRequiredObjectId(scopeContext.pacsId, 'pacsId') };
+      }
+      return { actorUserId: toRequiredObjectId(scopeContext.userId, 'userId') };
+
     case 'default':
       return buildDefaultScopeFilter(scopeContext);
   }

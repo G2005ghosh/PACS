@@ -1035,7 +1035,7 @@ describe('Challenger Gate 2: JWT, claims, and principal hardening', () => {
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: user.loginId, password: VALID_PASS_V1 });
+      .send({ loginId: user.loginId, password: VALID_PASS_V1, roleCode: 'PACS_USER' });
     expect(loginRes.status).toBe(200);
     const sessionId = loginRes.body.data.sessionId as string;
 
@@ -1094,7 +1094,7 @@ describe('Challenger Gate 2: Concurrency races, logout, and anti-IDOR', () => {
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: user.loginId, password: VALID_PASS_V1 });
+      .send({ loginId: user.loginId, password: VALID_PASS_V1, roleCode: 'PACS_USER' });
     expect(loginRes.status).toBe(200);
     const initialRefresh = extractCookieValue(getSetCookies(loginRes), 'refresh_token')!;
 
@@ -1185,7 +1185,7 @@ describe('Challenger Gate 2: Concurrency races, logout, and anti-IDOR', () => {
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: userA.loginId, password: VALID_PASS_V1 });
+      .send({ loginId: userA.loginId, password: VALID_PASS_V1, roleCode: 'PACS_USER' });
     const rtA1 = extractCookieValue(getSetCookies(loginA1), 'refresh_token')!;
 
     const loginB = await request(harness.app)
@@ -1193,7 +1193,7 @@ describe('Challenger Gate 2: Concurrency races, logout, and anti-IDOR', () => {
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: userB.loginId, password: VALID_PASS_V1 });
+      .send({ loginId: userB.loginId, password: VALID_PASS_V1, roleCode: 'PACS_USER' });
     const atB = loginB.body.data.accessToken as string;
 
     // Logout using userA's refresh cookie + userB's valid Bearer token must NOT affect userB
@@ -1231,7 +1231,7 @@ describe('Challenger Gate 2: Concurrency races, logout, and anti-IDOR', () => {
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: userA.loginId, password: VALID_PASS_V1 });
+      .send({ loginId: userA.loginId, password: VALID_PASS_V1, roleCode: 'PACS_USER' });
     const rtA2 = extractCookieValue(getSetCookies(loginA2), 'refresh_token')!;
     const refreshA2 = await request(harness.app)
       .post('/api/v1/auth/refresh')
@@ -1260,7 +1260,7 @@ describe('Challenger Gate 2: Concurrency races, logout, and anti-IDOR', () => {
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: userB.loginId, password: VALID_PASS_V1 });
+      .send({ loginId: userB.loginId, password: VALID_PASS_V1, roleCode: 'PACS_USER' });
     const atB2 = loginB2.body.data.accessToken as string;
     const rtB2 = extractCookieValue(getSetCookies(loginB2), 'refresh_token')!;
 
@@ -1293,13 +1293,13 @@ describe('Challenger Gate 2: Concurrency races, logout, and anti-IDOR', () => {
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: attacker.loginId, password: VALID_PASS_V1 });
+      .send({ loginId: attacker.loginId, password: VALID_PASS_V1, roleCode: 'PACS_USER' });
     const victimLogin = await request(harness.app)
       .post('/api/v1/auth/login')
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: victim.loginId, password: VALID_PASS_V1 });
+      .send({ loginId: victim.loginId, password: VALID_PASS_V1, roleCode: 'PACS_USER' });
 
     const attackerAt = attackerLogin.body.data.accessToken as string;
     const victimAt = victimLogin.body.data.accessToken as string;
@@ -1346,7 +1346,7 @@ describe('Challenger Gate 2: Login normalization, password edge cases, and NoSQL
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: '   ', password: VALID_PASS_V1 });
+      .send({ loginId: '   ', password: VALID_PASS_V1, roleCode: 'PACS_USER' });
     expect(blankLogin.status).toBe(400);
 
     // Unofficial roleCode OPERATOR_PREVIEW -> 400
@@ -1358,12 +1358,11 @@ describe('Challenger Gate 2: Login normalization, password edge cases, and NoSQL
       .send({ loginId: 'norm.user', password: VALID_PASS_V1, roleCode: 'OPERATOR_PREVIEW' });
     expect(invalidRole.status).toBe(400);
 
-    // Uniform 401 envelope across wrong password, roleCode mismatch, LOCKED, DEACTIVATED
+    // Uniform 401 envelope across wrong password, LOCKED, DEACTIVATED
     const uniformFailCases = [
-      { loginId: 'norm.user', password: 'Wrong#Password1!' },
-      { loginId: 'norm.user', password: VALID_PASS_V1, roleCode: 'CENTRAL_ADMIN' },
-      { loginId: 'locked.user', password: VALID_PASS_V1 },
-      { loginId: 'deactivated.user', password: VALID_PASS_V1 },
+      { loginId: 'norm.user', password: 'Wrong#Password1!', roleCode: 'PACS_USER' },
+      { loginId: 'locked.user', password: VALID_PASS_V1, roleCode: 'PACS_USER' },
+      { loginId: 'deactivated.user', password: VALID_PASS_V1, roleCode: 'PACS_USER' },
     ];
     for (const payload of uniformFailCases) {
       const res = await request(harness.app)
@@ -1377,13 +1376,24 @@ describe('Challenger Gate 2: Login normalization, password edge cases, and NoSQL
       expect(res.body.error.message).toBe('Invalid login credentials');
     }
 
+    // Valid password + wrong roleCode returns safe clear 401 role-mismatch message
+    const mismatchRes = await request(harness.app)
+      .post('/api/v1/auth/login')
+      .set('Origin', ALLOWED_ORIGIN)
+      .set('Cookie', [csrfCookie])
+      .set('X-CSRF-Token', csrfToken)
+      .send({ loginId: 'norm.user', password: VALID_PASS_V1, roleCode: 'CENTRAL_ADMIN' });
+    expect(mismatchRes.status).toBe(401);
+    expect(mismatchRes.body.error.code).toBe(ErrorCode.AUTH_INVALID_CREDENTIALS);
+    expect(mismatchRes.body.error.message).toBe('Selected role does not match this account');
+
     // Expired past lockUntil allows login
     const expiredLockLogin = await request(harness.app)
       .post('/api/v1/auth/login')
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: '  EXPIRED.LOCK  ', password: VALID_PASS_V1 });
+      .send({ loginId: '  EXPIRED.LOCK  ', password: VALID_PASS_V1, roleCode: 'PACS_USER' });
     expect(expiredLockLogin.status).toBe(200);
   });
 
@@ -1434,7 +1444,7 @@ describe('Challenger Gate 2: Login normalization, password edge cases, and NoSQL
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: user.loginId, password: VALID_PASS_V1 });
+      .send({ loginId: user.loginId, password: VALID_PASS_V1, roleCode: 'PACS_USER' });
     expect(loginRes.status).toBe(200);
     const accessToken = loginRes.body.data.accessToken as string;
 
@@ -1447,13 +1457,6 @@ describe('Challenger Gate 2: Login normalization, password edge cases, and NoSQL
       .send({ currentPassword: VALID_PASS_V1, newPassword: tooLong });
     expect(tooLongRes.status).toBe(400);
 
-    // Contains loginId case-insensitively -> 422
-    const containsLoginRes = await request(harness.app)
-      .post('/api/v1/auth/password/change')
-      .set('Authorization', `Bearer ${accessToken}`)
-      .send({ currentPassword: VALID_PASS_V1, newPassword: 'My_HIST.USER#991!' });
-    expect(containsLoginRes.status).toBe(422);
-
     // Reuses password from older pepper v1 history -> 422
     const oldPepperReuse = await request(harness.app)
       .post('/api/v1/auth/password/change')
@@ -1461,17 +1464,16 @@ describe('Challenger Gate 2: Login normalization, password edge cases, and NoSQL
       .send({ currentPassword: VALID_PASS_V1, newPassword: OLD_HISTORY_PASS_V1 });
     expect(oldPepperReuse.status).toBe(422);
 
+    // Flexible password containing loginId without mandatory char classes is now allowed -> 200
+    const containsLoginRes = await request(harness.app)
+      .post('/api/v1/auth/password/change')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .send({ currentPassword: VALID_PASS_V1, newPassword: 'myhistuserpassphrase' });
+    expect(containsLoginRes.status).toBe(200);
+
     // Same checks on POST /password/reset
     await request(harness.app).post('/api/v1/auth/forgot-password').send({ loginId: user.loginId });
     const resetToken = harness.notifications[0]!.resetToken;
-
-    const resetContainsLogin = await request(harness.app)
-      .post('/api/v1/auth/password/reset')
-      .set('Origin', ALLOWED_ORIGIN)
-      .set('Cookie', [csrfCookie])
-      .set('X-CSRF-Token', csrfToken)
-      .send({ token: resetToken, newPassword: 'Prefix_HiSt.UsEr#99!' });
-    expect(resetContainsLogin.status).toBe(422);
 
     const resetOldPepperReuse = await request(harness.app)
       .post('/api/v1/auth/password/reset')
@@ -1480,6 +1482,14 @@ describe('Challenger Gate 2: Login normalization, password edge cases, and NoSQL
       .set('X-CSRF-Token', csrfToken)
       .send({ token: resetToken, newPassword: OLD_HISTORY_PASS_V1 });
     expect(resetOldPepperReuse.status).toBe(422);
+
+    const resetFlexiblePass = await request(harness.app)
+      .post('/api/v1/auth/password/reset')
+      .set('Origin', ALLOWED_ORIGIN)
+      .set('Cookie', [csrfCookie])
+      .set('X-CSRF-Token', csrfToken)
+      .send({ token: resetToken, newPassword: 'prefixhistuserpass' });
+    expect(resetFlexiblePass.status).toBe(200);
   });
 });
 
@@ -1494,7 +1504,7 @@ describe('Challenger Gate 2: Outage matrix, CSRF bypasses, and redaction', () =>
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: user.loginId, password: VALID_PASS_V1 });
+      .send({ loginId: user.loginId, password: VALID_PASS_V1, roleCode: 'PACS_USER' });
     expect(loginRes.status).toBe(200);
     const accessToken = loginRes.body.data.accessToken as string;
     const refreshToken = extractCookieValue(getSetCookies(loginRes), 'refresh_token')!;
@@ -1508,7 +1518,7 @@ describe('Challenger Gate 2: Outage matrix, CSRF bypasses, and redaction', () =>
         .set('Origin', ALLOWED_ORIGIN)
         .set('Cookie', [csrfCookie])
         .set('X-CSRF-Token', csrfToken)
-        .send({ loginId: user.loginId, password: VALID_PASS_V1 }),
+        .send({ loginId: user.loginId, password: VALID_PASS_V1, roleCode: 'PACS_USER' }),
       request(harness.app)
         .post('/api/v1/auth/refresh')
         .set('Origin', ALLOWED_ORIGIN)
@@ -1546,7 +1556,7 @@ describe('Challenger Gate 2: Outage matrix, CSRF bypasses, and redaction', () =>
         .set('Origin', ALLOWED_ORIGIN)
         .set('Cookie', [csrfCookie])
         .set('X-CSRF-Token', csrfToken)
-        .send({ loginId: user.loginId, password: VALID_PASS_V1 }),
+        .send({ loginId: user.loginId, password: VALID_PASS_V1, roleCode: 'PACS_USER' }),
       request(harness.app)
         .post('/api/v1/auth/refresh')
         .set('Origin', ALLOWED_ORIGIN)
@@ -1589,7 +1599,7 @@ describe('Challenger Gate 2: Outage matrix, CSRF bypasses, and redaction', () =>
         .set('Origin', badOrigin)
         .set('Cookie', [csrfCookie])
         .set('X-CSRF-Token', csrfToken)
-        .send({ loginId: 'u1', password: VALID_PASS_V1 });
+        .send({ loginId: 'u1', password: VALID_PASS_V1, roleCode: 'PACS_USER' });
       expect(corsRejected.status).toBe(403);
       expect(corsRejected.body.error.code).toBe(ErrorCode.FORBIDDEN);
     }
@@ -1602,30 +1612,30 @@ describe('Challenger Gate 2: Outage matrix, CSRF bypasses, and redaction', () =>
         .set('Sec-Fetch-Site', 'cross-site')
         .set('Cookie', [csrfCookie])
         .set('X-CSRF-Token', csrfToken)
-        .send({ loginId: 'u1', password: VALID_PASS_V1 }),
+        .send({ loginId: 'u1', password: VALID_PASS_V1, roleCode: 'PACS_USER' }),
       request(prodApp)
         .post('/api/v1/auth/login')
         .set('Referer', 'https://attacker.example/csrf')
         .set('Cookie', [csrfCookie])
         .set('X-CSRF-Token', csrfToken)
-        .send({ loginId: 'u1', password: VALID_PASS_V1 }),
+        .send({ loginId: 'u1', password: VALID_PASS_V1, roleCode: 'PACS_USER' }),
       request(prodApp)
         .post('/api/v1/auth/login')
         .set('Cookie', [csrfCookie])
         .set('X-CSRF-Token', csrfToken)
-        .send({ loginId: 'u1', password: VALID_PASS_V1 }),
+        .send({ loginId: 'u1', password: VALID_PASS_V1, roleCode: 'PACS_USER' }),
       request(prodApp)
         .post('/api/v1/auth/login')
         .set('Origin', ALLOWED_ORIGIN)
         .set('Cookie', [csrfCookie])
         .set('X-CSRF-Token', csrfToken.slice(0, 20))
-        .send({ loginId: 'u1', password: VALID_PASS_V1 }),
+        .send({ loginId: 'u1', password: VALID_PASS_V1, roleCode: 'PACS_USER' }),
       request(prodApp)
         .post('/api/v1/auth/login')
         .set('Origin', ALLOWED_ORIGIN)
         .set('Cookie', [`csrf_token=${csrfToken.slice(0, 20)}`])
         .set('X-CSRF-Token', csrfToken)
-        .send({ loginId: 'u1', password: VALID_PASS_V1 }),
+        .send({ loginId: 'u1', password: VALID_PASS_V1, roleCode: 'PACS_USER' }),
     ];
 
     for (const reqPromise of csrfLayerBypassAttempts) {
@@ -1674,7 +1684,7 @@ describe('Challenger Gate 2: Outage matrix, CSRF bypasses, and redaction', () =>
       .set('Origin', ALLOWED_ORIGIN)
       .set('Cookie', [csrfCookie])
       .set('X-CSRF-Token', csrfToken)
-      .send({ loginId: user.loginId, password: VALID_PASS_V1 });
+      .send({ loginId: user.loginId, password: VALID_PASS_V1, roleCode: 'PACS_USER' });
     expect(loginRes.status).toBe(200);
     const accessToken = loginRes.body.data.accessToken as string;
     const refreshToken = extractCookieValue(getSetCookies(loginRes), 'refresh_token')!;

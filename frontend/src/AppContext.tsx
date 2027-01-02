@@ -1,61 +1,28 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  DEMO_ASSETS,
-  DEMO_COMPLAINTS,
-  DEMO_FILES,
-  DEMO_LOAN_TYPES,
-  DEMO_NOTIFICATIONS,
-  DEMO_PACS,
-  DEMO_PACS_BANK,
-  DEMO_SOLUTIONS,
-  DEMO_UPLOADS,
-  DEMO_USERS,
   ROLE_PROFILES,
-} from './data/demoData';
+  buildEffectiveRoleProfile,
+} from './constants/roles';
+import { ApiClientError, clearAuthTokens, configureApiClient } from './services/apiClient';
 import {
-  authenticateDemoUser,
-  clearAccountLockout,
-  DEMO_SESSION_KEY,
-  DemoAuthResult,
-  DemoAuthSession,
-  getAccountLockoutState,
-  MAX_LOCKOUT_ATTEMPTS,
-  recordFailedLoginAttempt,
-  setPrototypePasscodeOverride,
-  verifyDemoPasscode,
-} from './data/demoAuth';
-import {
-  auditService,
-  createSessionRef,
-  inferAuditEventType,
-} from './services/auditService';
-import {
+  authApi,
+  type BackendSafeUser,
+  type BackendSessionDto,
+  type OfficialRoleCode,
+} from './services/authApi';
+import { mapBackendScopeToDataScope, mapBackendUserToSession } from './services/authMapper';
+import { fetchReadiness } from './services/healthApi';
+import type {
   AppError,
-  AuditStreamStatus,
+  AuthResult,
+  AuthSession,
+  BackendConnectionState,
   DataScope,
-  DemoAsset,
-  DemoAuditLog,
-  DemoComplaint,
-  DemoFileRecord,
-  DemoLoanType,
-  DemoNotification,
-  DemoPacsBankStatus,
-  DemoSolution,
-  DemoUpload,
-  DemoUser,
-  NavKey,
   RoleKey,
   RoleProfile,
   ScopedResource,
 } from './types';
-import {
-  canAccessNav,
-  canPreviewRole,
-  evaluateDataScope,
-  hasPermission,
-  isScopeEmpty,
-  normalizeOrgName,
-} from './utils/rbac';
+import { evaluateDataScope, hasPermission } from './utils/rbac';
 
 interface ToastItem {
   id: string;
@@ -67,8 +34,14 @@ export const DEV_TOOLS_STORAGE_KEY = 'bfms-pacs-dev-tools';
 export const SESSION_CONFIG_STORAGE_KEY = 'bfms_pacs_session_config';
 export const LAST_ACTIVITY_STORAGE_KEY = 'bfms_pacs_last_activity';
 
+const OBSOLETE_DEMO_KEYS = [
+  ['bfms_pacs', 'demo', 'session'].join('_'),
+  ['bfms_pacs', 'prototype', 'lockouts'].join('_'),
+  ['bfms_pacs', 'prototype', 'audit', 'events'].join('_'),
+] as const;
+
 export const DEFAULT_SESSION_TIMEOUT_MINUTES = 30;
-export const DEFAULT_REPORTING_PERIOD = 'FY 2026–27 (Demo)';
+export const DEFAULT_REPORTING_PERIOD = 'FY 2026–27';
 
 interface SessionConfigState {
   sessionTimeoutMinutes: number;
@@ -98,11 +71,14 @@ function loadSessionConfig(): SessionConfigState {
       parsed.sessionTimeoutMinutes <= 240
         ? Math.round(parsed.sessionTimeoutMinutes)
         : DEFAULT_SESSION_TIMEOUT_MINUTES;
-    const period =
+    const rawPeriod =
       typeof parsed.reportingPeriod === 'string' && parsed.reportingPeriod.trim()
-        ? parsed.reportingPeriod.trim()
+        ? parsed.reportingPeriod.replace(/\s*\(Demo\)\s*/gi, '').trim()
         : DEFAULT_REPORTING_PERIOD;
-    return { sessionTimeoutMinutes: minutes, reportingPeriod: period };
+    return {
+      sessionTimeoutMinutes: minutes,
+      reportingPeriod: rawPeriod || DEFAULT_REPORTING_PERIOD,
+    };
   } catch {
     return {
       sessionTimeoutMinutes: DEFAULT_SESSION_TIMEOUT_MINUTES,
@@ -150,80 +126,21 @@ function clearLastActivity(): void {
   }
 }
 
-function loadStoredSession(): DemoAuthSession | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = sessionStorage.getItem(DEMO_SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as DemoAuthSession;
-    if (
-      !parsed?.loginId ||
-      !parsed?.roleKey ||
-      (parsed.roleKey as string) === 'OPERATOR_PREVIEW' ||
-      !ROLE_PROFILES[parsed.roleKey]
-    ) {
-      return null;
+function purgeObsoleteDemoStorage(): void {
+  if (typeof window === 'undefined') return;
+  for (const key of OBSOLETE_DEMO_KEYS) {
+    try {
+      sessionStorage.removeItem(key);
+    } catch {
+      // ignore
     }
-    return {
-      userId: parsed.userId ?? parsed.loginId,
-      loginId: parsed.loginId,
-      fullName: parsed.fullName,
-      roleKey: parsed.roleKey,
-      scope: parsed.scope ?? ROLE_PROFILES[parsed.roleKey].scope,
-      authenticatedAt: parsed.authenticatedAt,
-      authenticatedAtMs:
-        typeof parsed.authenticatedAtMs === 'number' && Number.isFinite(parsed.authenticatedAtMs)
-          ? parsed.authenticatedAtMs
-          : undefined,
-      sessionRef: parsed.sessionRef,
-    };
-  } catch {
-    return null;
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // ignore
+    }
   }
 }
-
-function formatScopeLabel(scope?: DataScope): string {
-  if (!scope) return 'Unassigned';
-  if (scope.type === 'ALL') return 'Global Scope (ALL)';
-  const parts: string[] = [scope.type];
-  if (scope.district) parts.push(`District: ${scope.district}`);
-  if (scope.society) parts.push(`Society: ${scope.society}`);
-  if (scope.pacs) parts.push(`PACS: ${scope.pacs}`);
-  if (scope.department) parts.push(`Dept: ${scope.department}`);
-  if (scope.districtIds?.length) parts.push(`Districts: ${scope.districtIds.join(', ')}`);
-  if (scope.assignedCourseIds?.length) parts.push(`Courses: ${scope.assignedCourseIds.join(', ')}`);
-  return parts.join(' · ');
-}
-
-function formatLockoutDuration(remainingSeconds: number): string {
-  if (remainingSeconds >= 60) {
-    const mins = Math.ceil(remainingSeconds / 60);
-    return `${mins} minute${mins === 1 ? '' : 's'}`;
-  }
-  return `${remainingSeconds} second${remainingSeconds === 1 ? '' : 's'}`;
-}
-
-function isStrongPassword(pw: string): boolean {
-  return (
-    pw.length >= 10 &&
-    /[A-Z]/.test(pw) &&
-    /[a-z]/.test(pw) &&
-    /\d/.test(pw) &&
-    /[^A-Za-z0-9]/.test(pw)
-  );
-}
-
-const NOTIFICATION_MODULE_TO_NAV: Record<string, NavKey> = {
-  Complaints: 'complaints',
-  'Data Upload': 'uploads',
-  Solutions: 'solutions',
-  'File Movement': 'files',
-  Attendance: 'attendance',
-  'PACS & Bank': 'pacs-bank-status',
-  'Loans & Banks': 'loans-banks',
-  Assets: 'assets',
-  Users: 'users',
-};
 
 function resolveInitialDevTools(): boolean {
   if (import.meta.env.VITE_ENABLE_DEV_TOOLS === 'true') {
@@ -258,47 +175,40 @@ export interface PasswordMutationResult {
 }
 
 interface AppContextValue {
-  session: DemoAuthSession | null;
+  session: AuthSession | null;
+  authUser: BackendSafeUser | null;
+  authLoading: boolean;
   isCentralAdmin: boolean;
-  loginDemo: (loginId: string, password: string, selectedRole: Exclude<RoleKey, 'OPERATOR_PREVIEW'>) => DemoAuthResult;
-  logoutDemo: (notifyMsg?: string) => void;
-  expireSessionDemo: (silent?: boolean) => void;
-  changePasswordDemo: (currentPassword: string, newPassword: string) => PasswordMutationResult;
-  resetPasswordDemo: (loginId: string, newPassword: string) => PasswordMutationResult;
-  recordAuditDemo: (entry: Omit<DemoAuditLog, 'id' | 'at'>) => void;
-  auditLogs: DemoAuditLog[];
-  isAuditLive: boolean;
-  auditStreamStatus: AuditStreamStatus;
+  backendHealth: BackendConnectionState;
+  refreshBackendHealth: () => Promise<BackendConnectionState>;
+  loginWithBackend: (
+    loginId: string,
+    password: string,
+    roleCode: OfficialRoleCode,
+  ) => Promise<AuthResult>;
+  logoutWithBackend: (allSessions?: boolean, notifyMsg?: string) => Promise<void>;
+  changePasswordWithBackend: (
+    currentPassword: string,
+    newPassword: string,
+  ) => Promise<PasswordMutationResult>;
+  forgotPasswordWithBackend: (loginId: string) => Promise<PasswordMutationResult>;
+  resetPasswordWithBackend: (
+    token: string,
+    newPassword: string,
+  ) => Promise<PasswordMutationResult>;
+  listSessionsWithBackend: () => Promise<BackendSessionDto[]>;
+  revokeSessionWithBackend: (sessionId: string) => Promise<void>;
   sessionTimeoutMinutes: number;
   setSessionTimeoutMinutes: (minutes: number) => void;
   reportingPeriod: string;
   setReportingPeriod: (period: string) => void;
   roleKey: RoleKey;
-  setPreviewRole: (k: RoleKey) => void;
   role: RoleProfile;
   effectiveScope: DataScope;
-  isPreviewingOtherRole: boolean;
+  previewRoleKey: RoleKey | null;
+  setPreviewRoleKey: (role: RoleKey | null) => void;
   hasPerm: (perm: string) => boolean;
   canAccessRecord: (resource: ScopedResource) => boolean;
-  users: DemoUser[];
-  setUsers: React.Dispatch<React.SetStateAction<DemoUser[]>>;
-  uploads: DemoUpload[];
-  setUploads: React.Dispatch<React.SetStateAction<DemoUpload[]>>;
-  complaints: DemoComplaint[];
-  setComplaints: React.Dispatch<React.SetStateAction<DemoComplaint[]>>;
-  solutions: DemoSolution[];
-  setSolutions: React.Dispatch<React.SetStateAction<DemoSolution[]>>;
-  notifications: DemoNotification[];
-  setNotifications: React.Dispatch<React.SetStateAction<DemoNotification[]>>;
-  unreadCount: number;
-  pacsBank: DemoPacsBankStatus[];
-  setPacsBank: React.Dispatch<React.SetStateAction<DemoPacsBankStatus[]>>;
-  loanTypes: DemoLoanType[];
-  setLoanTypes: React.Dispatch<React.SetStateAction<DemoLoanType[]>>;
-  assets: DemoAsset[];
-  setAssets: React.Dispatch<React.SetStateAction<DemoAsset[]>>;
-  files: DemoFileRecord[];
-  setFiles: React.Dispatch<React.SetStateAction<DemoFileRecord[]>>;
   notify: (msg: string) => void;
   toasts: ToastItem[];
   isDark: boolean;
@@ -313,45 +223,70 @@ interface AppContextValue {
 
 const AppContext = createContext<AppContextValue | null>(null);
 
+interface BootstrapResult {
+  user: BackendSafeUser;
+  sessionId: string;
+  allowPermissions: string[];
+  denyPermissions: string[];
+}
+
+// StrictMode-safe module-level single-flight guard so a browser refresh
+// executes GET /auth/csrf + POST /auth/refresh EXACTLY ONCE (preventing
+// concurrent cookie overwrites and false refresh-token reuse revocation).
+let inFlightBootstrap: Promise<BootstrapResult | null> | null = null;
+
+function bootstrapSessionOnce(): Promise<BootstrapResult | null> {
+  if (inFlightBootstrap) {
+    return inFlightBootstrap;
+  }
+  inFlightBootstrap = (async () => {
+    try {
+      await authApi.fetchCsrf();
+      const refreshed = await authApi.refresh();
+      if (!refreshed) {
+        return null;
+      }
+      const [me, verified] = await Promise.all([
+        authApi.getMe(),
+        authApi.verify().catch(() => null),
+      ]);
+      return {
+        user: me.user,
+        sessionId: me.sessionId,
+        allowPermissions: verified?.principal.allowPermissions ?? [],
+        denyPermissions: verified?.principal.denyPermissions ?? [],
+      };
+    } catch {
+      return null;
+    } finally {
+      // Allow future explicit remounts/re-logins after current bootstrap settles
+      setTimeout(() => {
+        inFlightBootstrap = null;
+      }, 250);
+    }
+  })();
+  return inFlightBootstrap;
+}
+
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const initialConfig = useMemo(() => loadSessionConfig(), []);
-  const [session, setSession] = useState<DemoAuthSession | null>(() => loadStoredSession());
-  const [roleKey, setRoleKeyState] = useState<RoleKey>(() => loadStoredSession()?.roleKey ?? 'CENTRAL_ADMIN');
-  const [auditLogs, setAuditLogs] = useState<DemoAuditLog[]>(() => auditService.listEvents());
-  const [auditStreamStatus, setAuditStreamStatus] = useState<AuditStreamStatus>(() =>
-    auditService.getStreamStatus(),
-  );
+  const [session, setSession] = useState<AuthSession | null>(null);
+  const [authUser, setAuthUser] = useState<BackendSafeUser | null>(null);
+  const [allowPermissions, setAllowPermissions] = useState<string[]>([]);
+  const [denyPermissions, setDenyPermissions] = useState<string[]>([]);
+  const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const [backendHealth, setBackendHealth] = useState<BackendConnectionState>({
+    status: 'checking',
+  });
   const [sessionTimeoutMinutes, setSessionTimeoutMinutesState] = useState<number>(
     initialConfig.sessionTimeoutMinutes,
   );
   const [reportingPeriod, setReportingPeriodState] = useState<string>(initialConfig.reportingPeriod);
+  const [previewRoleKeyState, setPreviewRoleKeyState] = useState<RoleKey | null>(null);
 
-  const isAuditLive = auditStreamStatus === 'LIVE';
   const hydrationExpiryCheckedRef = useRef(false);
   const lastActivityWriteRef = useRef(0);
 
-  useEffect(() => {
-    const unsubscribe = auditService.subscribe((nextEvents, status) => {
-      setAuditLogs(nextEvents);
-      setAuditStreamStatus(status);
-    });
-    setAuditLogs(auditService.listEvents());
-    setAuditStreamStatus(auditService.getStreamStatus());
-    return () => {
-      unsubscribe();
-      setAuditStreamStatus(auditService.getStreamStatus());
-    };
-  }, []);
-
-  const [users, setUsers] = useState<DemoUser[]>(DEMO_USERS);
-  const [uploads, setUploads] = useState<DemoUpload[]>(DEMO_UPLOADS);
-  const [complaints, setComplaints] = useState<DemoComplaint[]>(DEMO_COMPLAINTS);
-  const [solutions, setSolutions] = useState<DemoSolution[]>(DEMO_SOLUTIONS);
-  const [notifications, setNotifications] = useState<DemoNotification[]>(DEMO_NOTIFICATIONS);
-  const [pacsBank, setPacsBank] = useState<DemoPacsBankStatus[]>(DEMO_PACS_BANK);
-  const [loanTypes, setLoanTypes] = useState<DemoLoanType[]>(DEMO_LOAN_TYPES);
-  const [assets, setAssets] = useState<DemoAsset[]>(DEMO_ASSETS);
-  const [files, setFiles] = useState<DemoFileRecord[]>(DEMO_FILES);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [activeError, setActiveError] = useState<AppError | null>(null);
   const [devToolsEnabled, setDevToolsState] = useState<boolean>(() => resolveInitialDevTools());
@@ -370,21 +305,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return false;
   });
 
-  const canToggleDevTools = Boolean(import.meta.env.DEV) && import.meta.env.VITE_ENABLE_DEV_TOOLS !== 'true';
-  const isCentralAdmin = canPreviewRole(session?.roleKey);
-  const effectiveRoleKey: RoleKey = isCentralAdmin ? roleKey : (session?.roleKey ?? 'PACS_USER');
-  const role = ROLE_PROFILES[effectiveRoleKey];
-  const isPreviewingOtherRole = isCentralAdmin && effectiveRoleKey !== 'CENTRAL_ADMIN';
+  const canToggleDevTools =
+    Boolean(import.meta.env.DEV) && import.meta.env.VITE_ENABLE_DEV_TOOLS !== 'true';
+
+  const roleKey: RoleKey = authUser?.roleCode ?? session?.roleKey ?? 'PACS_USER';
+  const isCentralAdmin = roleKey === 'CENTRAL_ADMIN' && Boolean(session);
 
   const effectiveScope: DataScope = useMemo(() => {
-    if (isPreviewingOtherRole) {
-      return ROLE_PROFILES[effectiveRoleKey].scope;
+    if (authUser) {
+      return mapBackendScopeToDataScope(authUser.scope, authUser);
     }
-    if (session) {
-      return session.scope ?? ROLE_PROFILES[session.roleKey].scope;
+    if (session?.scope) {
+      return session.scope;
     }
-    return ROLE_PROFILES.PACS_USER.scope;
-  }, [effectiveRoleKey, isPreviewingOtherRole, session]);
+    return ROLE_PROFILES[roleKey].scope;
+  }, [authUser, roleKey, session]);
+
+  const role: RoleProfile = useMemo(() => {
+    if (!session) {
+      return ROLE_PROFILES.PACS_USER;
+    }
+    return buildEffectiveRoleProfile(roleKey, effectiveScope, allowPermissions, denyPermissions);
+  }, [allowPermissions, denyPermissions, effectiveScope, roleKey, session]);
 
   const hasPerm = useCallback(
     (perm: string) => hasPermission(role, perm, effectiveScope),
@@ -394,120 +336,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const canAccessRecord = useCallback(
     (resource: ScopedResource) =>
       evaluateDataScope(
-        { roleKey: effectiveRoleKey, scope: effectiveScope, permissions: role.permissions },
+        { roleKey, scope: effectiveScope, permissions: role.permissions },
         resource,
       ).allowed,
-    [effectiveRoleKey, effectiveScope, role.permissions],
+    [effectiveScope, role.permissions, roleKey],
   );
-
-  const unreadCount = useMemo(() => {
-    if (isScopeEmpty(effectiveScope)) return 0;
-
-    return notifications.filter((n) => {
-      if (n.read) return false;
-
-      // PRM-06 self-notification check anchored to effectiveScope (supports Central Admin preview)
-      const selfOk = canAccessRecord({
-        module: 'notifications',
-        loginId: effectiveScope.loginId,
-        userId: effectiveScope.userFullName,
-      });
-      if (!selfOk) return false;
-
-      // e-Course / COURSE_ONLY isolation from operational PACS alerts
-      const targetNav = NOTIFICATION_MODULE_TO_NAV[n.module];
-      if (effectiveRoleKey === 'ECOURSE_USER' || effectiveScope.type === 'COURSE_ONLY') {
-        if (targetNav) return false;
-      } else if (targetNav && !canAccessNav(role, targetNav, effectiveScope)) {
-        return false;
-      }
-
-      // Exclude alerts linked to out-of-scope complaints, uploads, files, assets, or PACS-bank rows
-      const linkedComplaint = complaints.find((c) => c.ref === n.ref);
-      if (linkedComplaint) {
-        return canAccessRecord({
-          module: 'complaints',
-          district: linkedComplaint.district,
-          society: linkedComplaint.society,
-          pacs: linkedComplaint.pacs,
-        });
-      }
-
-      const linkedUpload = uploads.find((u) => u.ref === n.ref);
-      if (linkedUpload) {
-        const normJur = normalizeOrgName(linkedUpload.jurisdiction);
-        const pacsMatch = DEMO_PACS.find(
-          (p) => normalizeOrgName(p.name) === normJur || normalizeOrgName(p.code) === normJur,
-        );
-        return canAccessRecord(
-          pacsMatch
-            ? {
-                module: 'uploads',
-                district: pacsMatch.district,
-                society: pacsMatch.society,
-                pacs: pacsMatch.name,
-                jurisdiction: linkedUpload.jurisdiction,
-              }
-            : {
-                module: 'uploads',
-                district: linkedUpload.jurisdiction,
-                jurisdiction: linkedUpload.jurisdiction,
-              },
-        );
-      }
-
-      const linkedFile = files.find((f) => f.fileNumber === n.ref);
-      if (linkedFile) {
-        const normPacs = normalizeOrgName(linkedFile.originPacs);
-        const pacsMatch = DEMO_PACS.find(
-          (p) => normalizeOrgName(p.name) === normPacs || normalizeOrgName(p.code) === normPacs,
-        );
-        return canAccessRecord({
-          module: 'files',
-          originDistrict: linkedFile.originDistrict,
-          originPacs: linkedFile.originPacs,
-          society: pacsMatch?.society,
-          currentHolder: linkedFile.currentHolder,
-          currentDepartment: linkedFile.currentDepartment,
-          movements: linkedFile.movements,
-        });
-      }
-
-      const linkedAsset = assets.find((a) => a.assetId === n.ref);
-      if (linkedAsset) {
-        return canAccessRecord({
-          module: 'assets',
-          district: linkedAsset.district,
-          society: linkedAsset.society,
-          pacs: linkedAsset.pacs,
-        });
-      }
-
-      const linkedPb = pacsBank.find((p) => p.pacsCode === n.ref || p.id === n.ref);
-      if (linkedPb) {
-        return canAccessRecord({
-          module: 'pacs_bank_status',
-          district: linkedPb.district,
-          society: linkedPb.society,
-          pacs: linkedPb.pacsName,
-          pacsCode: linkedPb.pacsCode,
-        });
-      }
-
-      return true;
-    }).length;
-  }, [
-    assets,
-    canAccessRecord,
-    complaints,
-    effectiveRoleKey,
-    effectiveScope,
-    files,
-    notifications,
-    pacsBank,
-    role,
-    uploads,
-  ]);
 
   const clearActiveError = useCallback(() => setActiveError(null), []);
 
@@ -518,20 +351,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3800);
   }, []);
-
-  const recordAuditDemo = useCallback(
-    (entry: Omit<DemoAuditLog, 'id' | 'at'>) => {
-      auditService.appendEvent({
-        ...entry,
-        actorUserId: entry.actorUserId ?? session?.loginId ?? entry.loginId,
-        loginId: entry.loginId ?? session?.loginId,
-        scopeLabel: entry.scopeLabel ?? formatScopeLabel(effectiveScope),
-        sessionRef: entry.sessionRef ?? session?.sessionRef,
-        eventType: entry.eventType ?? inferAuditEventType(entry.action),
-      });
-    },
-    [effectiveScope, session],
-  );
 
   const setSessionTimeoutMinutes = useCallback(
     (minutes: number) => {
@@ -568,330 +387,213 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
-  const setPreviewRole = (next: RoleKey) => {
-    // Only CENTRAL_ADMIN accounts may enter dashboard preview mode.
-    if (!canPreviewRole(session?.roleKey) || !session) return;
-    setRoleKeyState(next);
-    recordAuditDemo({
-      actor: session.fullName,
-      role: session.roleKey,
-      module: 'Role Preview',
-      action: next === 'CENTRAL_ADMIN' ? 'PREVIEW_EXIT' : 'PREVIEW_ENTER',
-      recordRef: next,
-      outcome: 'SUCCESS',
-      previousValue: effectiveRoleKey,
-      updatedValue: `${next} (read-only UI preview)`,
-    });
-  };
+  const refreshBackendHealth = useCallback(async (): Promise<BackendConnectionState> => {
+    const next = await fetchReadiness();
+    setBackendHealth(next);
+    return next;
+  }, []);
 
-  const loginDemo = (
-    loginId: string,
-    password: string,
-    selectedRole: Exclude<RoleKey, 'OPERATOR_PREVIEW'>,
-  ): DemoAuthResult => {
-    const normalizedId = loginId.trim().toLowerCase() || 'anonymous';
-    const lockoutState = getAccountLockoutState(normalizedId);
-
-    if (lockoutState.isLocked) {
-      auditService.appendEvent({
-        actor: normalizedId,
-        actorUserId: normalizedId,
-        loginId: normalizedId,
-        role: selectedRole,
-        scopeLabel: 'Unauthenticated',
-        module: 'Auth',
-        action: 'DEMO_ACCOUNT_LOCKED',
-        eventType: 'ACCOUNT_LOCKED',
-        recordRef: normalizedId,
-        outcome: 'DENIED',
-        previousValue: 'locked',
-        updatedValue: `account_locked_retry_in_${lockoutState.remainingSeconds}s`,
-      });
-      return {
-        ok: false,
-        code: 'ACCOUNT_LOCKED',
-        message: `Account locked after ${MAX_LOCKOUT_ATTEMPTS} consecutive failed sign-in attempts. Try again in ${formatLockoutDuration(lockoutState.remainingSeconds)}.`,
-      };
-    }
-
-    const res = authenticateDemoUser(loginId, password, selectedRole);
-    if (res.ok) {
-      clearAccountLockout(normalizedId);
-      const sessionRef = createSessionRef();
-      const sessionWithRef: DemoAuthSession = {
-        ...res.session,
-        userId: res.session.userId ?? res.session.loginId,
-        sessionRef,
-      };
-      const nowMs =
-        typeof sessionWithRef.authenticatedAtMs === 'number' &&
-        Number.isFinite(sessionWithRef.authenticatedAtMs)
-          ? sessionWithRef.authenticatedAtMs
-          : Date.now();
-      writeLastActivity(nowMs);
-      lastActivityWriteRef.current = nowMs;
-      setSession(sessionWithRef);
-      setRoleKeyState(sessionWithRef.roleKey);
-      setActiveError(null);
+  const loginWithBackend = useCallback(
+    async (
+      loginId: string,
+      password: string,
+      roleCode: OfficialRoleCode,
+    ): Promise<AuthResult> => {
       try {
-        const nonSecretSession: DemoAuthSession = {
-          userId: sessionWithRef.userId,
-          loginId: sessionWithRef.loginId,
-          fullName: sessionWithRef.fullName,
-          roleKey: sessionWithRef.roleKey,
-          scope: sessionWithRef.scope,
-          authenticatedAt: sessionWithRef.authenticatedAt,
-          authenticatedAtMs: sessionWithRef.authenticatedAtMs,
-          sessionRef,
-        };
-        sessionStorage.setItem(DEMO_SESSION_KEY, JSON.stringify(nonSecretSession));
-      } catch {
-        // ignore storage restrictions
-      }
-      auditService.appendEvent({
-        actor: sessionWithRef.fullName,
-        actorUserId: sessionWithRef.loginId,
-        loginId: sessionWithRef.loginId,
-        role: sessionWithRef.roleKey,
-        scopeLabel: formatScopeLabel(sessionWithRef.scope),
-        module: 'Auth',
-        action: 'DEMO_LOGIN_SUCCESS',
-        eventType: 'LOGIN_SUCCESS',
-        recordRef: sessionWithRef.loginId,
-        outcome: 'SUCCESS',
-        sessionRef,
-        occurredAt: sessionWithRef.authenticatedAt,
-        previousValue: 'signed_out',
-        updatedValue: `role=${sessionWithRef.roleKey}`,
-      });
-      notify(`Signed in as ${sessionWithRef.fullName} (prototype demo session only).`);
-      return { ok: true, session: sessionWithRef };
-    }
+        await authApi.fetchCsrf();
+        const data = await authApi.login({ loginId, password, roleCode });
+        let nextAllow: string[] = [];
+        let nextDeny: string[] = [];
+        try {
+          const verified = await authApi.verify();
+          nextAllow = verified.principal.allowPermissions ?? [];
+          nextDeny = verified.principal.denyPermissions ?? [];
+        } catch {
+          // If verify fails unexpectedly right after login, keep role base matrix
+        }
 
-    const shouldCountFailure =
-      res.code === 'INVALID_CREDENTIALS' || res.code === 'ROLE_MISMATCH';
-    const nextLockout = shouldCountFailure
-      ? recordFailedLoginAttempt(normalizedId)
-      : { isLocked: false, justLocked: false, attempts: 0, remainingSeconds: 0 };
-
-    auditService.appendEvent({
-      actor: normalizedId,
-      actorUserId: normalizedId,
-      loginId: normalizedId,
-      role: selectedRole,
-      scopeLabel: 'Unauthenticated',
-      module: 'Auth',
-      action:
-        res.code === 'ROLE_MISMATCH'
-          ? 'DEMO_ROLE_MISMATCH'
-          : res.code === 'ACCOUNT_INACTIVE'
-            ? 'DEMO_ACCOUNT_INACTIVE'
-            : res.code === 'NETWORK_FAILURE'
-              ? 'DEMO_LOGIN_NETWORK_ERROR'
-              : 'DEMO_LOGIN_FAILED',
-      eventType: 'LOGIN_FAILED',
-      recordRef: normalizedId,
-      outcome: res.code === 'TEMP_FAILURE' || res.code === 'NETWORK_FAILURE' ? 'FAILED' : 'DENIED',
-      previousValue: 'signed_out',
-      updatedValue: res.code,
-    });
-
-    if (nextLockout.justLocked) {
-      auditService.appendEvent({
-        actor: normalizedId,
-        actorUserId: normalizedId,
-        loginId: normalizedId,
-        role: selectedRole,
-        scopeLabel: 'Unauthenticated',
-        module: 'Auth',
-        action: 'DEMO_ACCOUNT_LOCKED',
-        eventType: 'ACCOUNT_LOCKED',
-        recordRef: normalizedId,
-        outcome: 'DENIED',
-        previousValue: 'active_login_attempts',
-        updatedValue: `locked_after_${MAX_LOCKOUT_ATTEMPTS}_failures_for_15m`,
-      });
-      return {
-        ok: false,
-        code: 'ACCOUNT_LOCKED',
-        message: `Account locked for 15 minutes after ${MAX_LOCKOUT_ATTEMPTS} consecutive failed sign-in attempts.`,
-      };
-    }
-
-    return res;
-  };
-
-  const logoutDemo = useCallback(
-    (notifyMsg?: string) => {
-      const activeSession = session;
-      if (activeSession) {
-        auditService.appendEvent({
-          actor: activeSession.fullName,
-          actorUserId: activeSession.loginId,
-          loginId: activeSession.loginId,
-          role: activeSession.roleKey,
-          scopeLabel: formatScopeLabel(activeSession.scope),
-          module: 'Auth',
-          action: 'DEMO_LOGOUT',
-          eventType: 'LOGOUT',
-          recordRef: activeSession.loginId,
-          outcome: 'SUCCESS',
-          sessionRef: activeSession.sessionRef,
-          previousValue: 'active_session',
-          updatedValue: 'signed_out',
-        });
-      }
-      clearLastActivity();
-      setSession(null);
-      setRoleKeyState('CENTRAL_ADMIN');
-      setActiveError(null);
-      try {
-        sessionStorage.removeItem(DEMO_SESSION_KEY);
-      } catch {
-        // ignore
-      }
-      if (notifyMsg) notify(notifyMsg);
-    },
-    [notify, session],
-  );
-
-  const expireSessionDemo = useCallback(
-    (silent = false) => {
-      // Capture and emit SESSION_EXPIRED while authenticated identity and sessionRef are still available
-      const activeSession = session;
-      if (activeSession) {
-        auditService.appendEvent({
-          actor: activeSession.fullName,
-          actorUserId: activeSession.loginId,
-          loginId: activeSession.loginId,
-          role: activeSession.roleKey,
-          scopeLabel: formatScopeLabel(activeSession.scope),
-          module: 'Auth',
-          action: 'DEMO_SESSION_EXPIRED',
-          eventType: 'SESSION_EXPIRED',
-          recordRef: activeSession.loginId,
-          outcome: 'SUCCESS',
-          sessionRef: activeSession.sessionRef,
-          previousValue: 'active_session',
-          updatedValue: 'expired',
-        });
-      }
-      clearLastActivity();
-      setSession(null);
-      setRoleKeyState('CENTRAL_ADMIN');
-      try {
-        sessionStorage.removeItem(DEMO_SESSION_KEY);
-      } catch {
-        // ignore
-      }
-      if (!silent) {
-        notify('Demo session expired due to inactivity timeout.');
-      }
-    },
-    [notify, session],
-  );
-
-  const changePasswordDemo = useCallback(
-    (currentPassword: string, newPassword: string): PasswordMutationResult => {
-      if (!session) {
-        return { ok: false, message: 'An active session is required to change your password.' };
-      }
-      const currentValid = verifyDemoPasscode(session.loginId, currentPassword);
-      if (!currentValid) {
-        auditService.appendEvent({
-          actor: session.fullName,
-          actorUserId: session.loginId,
-          loginId: session.loginId,
-          role: session.roleKey,
-          scopeLabel: formatScopeLabel(session.scope),
-          module: 'Auth',
-          action: 'DEMO_PASSWORD_CHANGE_FAILED',
-          eventType: 'PASSWORD_CHANGE',
-          recordRef: session.loginId,
-          outcome: 'FAILED',
-          sessionRef: session.sessionRef,
-          previousValue: 'current_passcode_mismatch',
-          updatedValue: 'password_unchanged (credentials never logged)',
-        });
-        return { ok: false, message: 'Current demonstration password is incorrect.' };
-      }
-      if (!isStrongPassword(newPassword)) {
+        const nextSession = mapBackendUserToSession(data.user, data.sessionId);
+        const nowMs = Date.now();
+        writeLastActivity(nowMs);
+        lastActivityWriteRef.current = nowMs;
+        setAuthUser(data.user);
+        setAllowPermissions(nextAllow);
+        setDenyPermissions(nextDeny);
+        setSession(nextSession);
+        setActiveError(null);
+        purgeObsoleteDemoStorage();
+        notify(`Signed in as ${nextSession.fullName}.`);
+        return { ok: true, session: nextSession };
+      } catch (err) {
+        if (err instanceof ApiClientError) {
+          const code =
+            err.status === 0
+              ? 'NETWORK_FAILURE'
+              : err.status === 423
+                ? 'ACCOUNT_LOCKED'
+                : err.status === 503 || err.status >= 500
+                  ? 'TEMP_FAILURE'
+                  : 'INVALID_CREDENTIALS';
+          return { ok: false, code, message: err.message };
+        }
         return {
           ok: false,
-          message:
-            'New password must be at least 10 characters and include uppercase, lowercase, digit, and symbol.',
+          code: 'TEMP_FAILURE',
+          message: 'Unable to complete sign-in. Please try again.',
         };
       }
-      if (newPassword === currentPassword) {
-        return {
-          ok: false,
-          message: 'New password must differ from your current password.',
-        };
-      }
-
-      setPrototypePasscodeOverride(session.loginId, newPassword);
-      auditService.appendEvent({
-        actor: session.fullName,
-        actorUserId: session.loginId,
-        loginId: session.loginId,
-        role: session.roleKey,
-        scopeLabel: formatScopeLabel(session.scope),
-        module: 'Auth',
-        action: 'DEMO_PASSWORD_CHANGE',
-        eventType: 'PASSWORD_CHANGE',
-        recordRef: session.loginId,
-        outcome: 'SUCCESS',
-        sessionRef: session.sessionRef,
-        previousValue: 'password_unchanged',
-        updatedValue: 'password_changed_in_memory (credentials never logged)',
-      });
-      notify('Prototype password updated in memory for this session (no real credentials changed).');
-      return {
-        ok: true,
-        message: 'Prototype password updated in memory for this session.',
-      };
-    },
-    [notify, session],
-  );
-
-  const resetPasswordDemo = useCallback(
-    (rawLoginId: string, newPassword: string): PasswordMutationResult => {
-      if (!isStrongPassword(newPassword)) {
-        return {
-          ok: false,
-          message:
-            'Password must be at least 10 characters with uppercase, lowercase, digit, and symbol.',
-        };
-      }
-      const targetId = rawLoginId.trim().toLowerCase() || 'self-service-reset';
-      const matched = targetId !== 'self-service-reset' ? setPrototypePasscodeOverride(targetId, newPassword) : false;
-
-      auditService.appendEvent({
-        actor: targetId !== 'self-service-reset' ? targetId : 'Password Recovery Flow',
-        actorUserId: targetId,
-        loginId: targetId !== 'self-service-reset' ? targetId : undefined,
-        role: 'UNAUTHENTICATED',
-        scopeLabel: 'Password Recovery',
-        module: 'Auth',
-        action: 'DEMO_PASSWORD_RESET',
-        eventType: 'PASSWORD_RESET',
-        recordRef: targetId,
-        outcome: 'SUCCESS',
-        previousValue: 'reset_requested',
-        updatedValue: matched
-          ? 'password_reset_in_memory (credentials never logged)'
-          : 'password_reset_simulated (credentials never logged)',
-      });
-      notify('Simulated: Password reset complete (no real account modified).');
-      return {
-        ok: true,
-        message: 'Password reset simulated successfully.',
-      };
     },
     [notify],
   );
 
-  // Hydration check + real inactivity tracking when session is active
+  const logoutWithBackend = useCallback(
+    async (allSessions = false, notifyMsg?: string): Promise<void> => {
+      try {
+        await authApi.logout(allSessions);
+      } catch {
+        // Always wipe client state even if server logout fails
+      } finally {
+        clearLastActivity();
+        clearAuthTokens();
+        purgeObsoleteDemoStorage();
+        setSession(null);
+        setAuthUser(null);
+        setAllowPermissions([]);
+        setDenyPermissions([]);
+        setActiveError(null);
+        if (notifyMsg) notify(notifyMsg);
+      }
+    },
+    [notify],
+  );
+
+  const changePasswordWithBackend = useCallback(
+    async (currentPassword: string, newPassword: string): Promise<PasswordMutationResult> => {
+      try {
+        await authApi.changePassword({ currentPassword, newPassword });
+        clearLastActivity();
+        setSession(null);
+        setAuthUser(null);
+        setAllowPermissions([]);
+        setDenyPermissions([]);
+        notify('Password updated. Please sign in again with your new password.');
+        return { ok: true, message: 'Password updated. All active sessions have been revoked.' };
+      } catch (err) {
+        if (err instanceof ApiClientError) {
+          return { ok: false, message: err.message };
+        }
+        return { ok: false, message: 'Unable to update password. Please try again.' };
+      }
+    },
+    [notify],
+  );
+
+  const forgotPasswordWithBackend = useCallback(
+    async (loginId: string): Promise<PasswordMutationResult> => {
+      try {
+        const res = await authApi.forgotPassword(loginId);
+        return {
+          ok: true,
+          message:
+            res.message ??
+            'If an eligible account matches that Login ID, password reset instructions will be dispatched.',
+        };
+      } catch (err) {
+        if (err instanceof ApiClientError) {
+          return { ok: false, message: err.message };
+        }
+        return { ok: false, message: 'Unable to submit recovery request. Please try again.' };
+      }
+    },
+    [],
+  );
+
+  const resetPasswordWithBackend = useCallback(
+    async (token: string, newPassword: string): Promise<PasswordMutationResult> => {
+      try {
+        await authApi.resetPassword({ token, newPassword });
+        clearAuthTokens();
+        clearLastActivity();
+        setSession(null);
+        setAuthUser(null);
+        setAllowPermissions([]);
+        setDenyPermissions([]);
+        return {
+          ok: true,
+          message:
+            'Password reset succeeded. All active sessions have been revoked. Please sign in.',
+        };
+      } catch (err) {
+        if (err instanceof ApiClientError) {
+          return { ok: false, message: err.message };
+        }
+        return { ok: false, message: 'Unable to reset password. Please try again.' };
+      }
+    },
+    [],
+  );
+
+  const listSessionsWithBackend = useCallback(async (): Promise<BackendSessionDto[]> => {
+    return authApi.listSessions();
+  }, []);
+
+  const revokeSessionWithBackend = useCallback(async (sessionId: string): Promise<void> => {
+    await authApi.revokeSession(sessionId);
+  }, []);
+
+  // Configure session-expiry callback, probe backend readiness, and bootstrap auth from HttpOnly refresh cookie
+  useEffect(() => {
+    purgeObsoleteDemoStorage();
+
+    configureApiClient({
+      onSessionExpired: () => {
+        clearLastActivity();
+        clearAuthTokens();
+        setSession(null);
+        setAuthUser(null);
+        setAllowPermissions([]);
+        setDenyPermissions([]);
+      },
+    });
+
+    let active = true;
+    const bootstrap = async () => {
+      const healthPromise = fetchReadiness().then((state) => {
+        if (active) setBackendHealth(state);
+      });
+
+      try {
+        const result = await bootstrapSessionOnce();
+        if (!active) return;
+        if (result) {
+          const nextSession = mapBackendUserToSession(result.user, result.sessionId);
+          setAuthUser(result.user);
+          setAllowPermissions(result.allowPermissions);
+          setDenyPermissions(result.denyPermissions);
+          setSession(nextSession);
+          writeLastActivity(Date.now());
+        } else {
+          clearAuthTokens();
+          setSession(null);
+          setAuthUser(null);
+          setAllowPermissions([]);
+          setDenyPermissions([]);
+        }
+      } finally {
+        await healthPromise;
+        if (active) {
+          setAuthLoading(false);
+        }
+      }
+    };
+
+    void bootstrap();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Real inactivity tracking when session is active
   useEffect(() => {
     if (!session) {
       hydrationExpiryCheckedRef.current = false;
@@ -905,7 +607,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       hydrationExpiryCheckedRef.current = true;
       const last = readLastActivity();
       if (last !== null && now - last > timeoutMs) {
-        expireSessionDemo(false);
+        void logoutWithBackend(false, 'Session expired due to inactivity.');
         return;
       }
       if (last === null) {
@@ -930,7 +632,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const intervalId = window.setInterval(() => {
       const last = readLastActivity();
       if (last !== null && Date.now() - last > timeoutMs) {
-        expireSessionDemo(false);
+        void logoutWithBackend(false, 'Session expired due to inactivity.');
       }
     }, 15_000);
 
@@ -938,7 +640,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       events.forEach((ev) => window.removeEventListener(ev, recordActivity));
       window.clearInterval(intervalId);
     };
-  }, [expireSessionDemo, session, sessionTimeoutMinutes]);
+  }, [logoutWithBackend, session, sessionTimeoutMinutes]);
 
   const toggleTheme = () => {
     setIsDark((prev) => {
@@ -952,7 +654,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
-  // Apply theme to document element
+  useEffect(() => {
+    if (!session || session.roleKey !== 'CENTRAL_ADMIN') {
+      setPreviewRoleKeyState(null);
+    }
+  }, [session]);
+
+  const setPreviewRoleKey = useCallback(
+    (next: RoleKey | null) => {
+      if (!session || session.roleKey !== 'CENTRAL_ADMIN') {
+        setPreviewRoleKeyState(null);
+        return;
+      }
+      setPreviewRoleKeyState(next === 'CENTRAL_ADMIN' ? null : next);
+    },
+    [session],
+  );
+
+  const previewRoleKey =
+    session?.roleKey === 'CENTRAL_ADMIN' ? previewRoleKeyState : null;
+
   useEffect(() => {
     const root = document.documentElement;
     if (isDark) {
@@ -966,46 +687,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     <AppContext.Provider
       value={{
         session,
+        authUser,
+        authLoading,
         isCentralAdmin,
-        loginDemo,
-        logoutDemo,
-        expireSessionDemo,
-        changePasswordDemo,
-        resetPasswordDemo,
-        recordAuditDemo,
-        auditLogs,
-        isAuditLive,
-        auditStreamStatus,
+        backendHealth,
+        refreshBackendHealth,
+        loginWithBackend,
+        logoutWithBackend,
+        changePasswordWithBackend,
+        forgotPasswordWithBackend,
+        resetPasswordWithBackend,
+        listSessionsWithBackend,
+        revokeSessionWithBackend,
         sessionTimeoutMinutes,
         setSessionTimeoutMinutes,
         reportingPeriod,
         setReportingPeriod,
-        roleKey: effectiveRoleKey,
-        setPreviewRole,
+        roleKey,
         role,
         effectiveScope,
-        isPreviewingOtherRole,
+        previewRoleKey,
+        setPreviewRoleKey,
         hasPerm,
         canAccessRecord,
-        users,
-        setUsers,
-        uploads,
-        setUploads,
-        complaints,
-        setComplaints,
-        solutions,
-        setSolutions,
-        notifications,
-        setNotifications,
-        unreadCount,
-        pacsBank,
-        setPacsBank,
-        loanTypes,
-        setLoanTypes,
-        assets,
-        setAssets,
-        files,
-        setFiles,
         notify,
         toasts,
         isDark,

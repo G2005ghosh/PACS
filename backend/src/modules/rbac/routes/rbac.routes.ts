@@ -10,12 +10,14 @@ import type { ApplyDataScopeOptions } from '../../../types/rbac.js';
 import type { RbacController } from '../controllers/rbac.controller.js';
 import {
   createRoleBodySchema,
+  createUserBodySchema,
   listPermissionsQuerySchema,
   listRolesQuerySchema,
   listUsersQuerySchema,
   objectIdParamsSchema,
   updateRoleBodySchema,
   updateUserRbacBodySchema,
+  updateUserStatusBodySchema,
 } from '../validators/rbac.schemas.js';
 
 export interface CreateRbacRoutersDeps {
@@ -126,6 +128,17 @@ export function createUsersRouter(deps: CreateRbacRoutersDeps): Router {
     asyncHandler((req, res) => controller.listUsers(req, res)),
   );
 
+  router.post(
+    '/',
+    authenticate,
+    checkSessionActive,
+    checkTokenVersion,
+    requirePermission('users:create'),
+    applyDataScope({ resource: 'users' }),
+    validateRequest({ body: createUserBodySchema }),
+    asyncHandler((req, res) => controller.createUser(req, res)),
+  );
+
   router.get(
     '/:id',
     authenticate,
@@ -146,6 +159,28 @@ export function createUsersRouter(deps: CreateRbacRoutersDeps): Router {
     applyDataScope({ resource: 'users' }),
     validateRequest({ params: objectIdParamsSchema, body: updateUserRbacBodySchema }),
     asyncHandler((req, res) => controller.updateUserRoleAndScope(req, res)),
+  );
+
+  router.patch(
+    '/:id/status',
+    authenticate,
+    checkSessionActive,
+    checkTokenVersion,
+    requirePermission('users:change_status'),
+    applyDataScope({ resource: 'users' }),
+    validateRequest({ params: objectIdParamsSchema, body: updateUserStatusBodySchema }),
+    asyncHandler((req, res) => controller.updateUserStatus(req, res)),
+  );
+
+  router.delete(
+    '/:id',
+    authenticate,
+    checkSessionActive,
+    checkTokenVersion,
+    requirePermission('users:change_status'),
+    applyDataScope({ resource: 'users' }),
+    validateRequest({ params: objectIdParamsSchema }),
+    asyncHandler((req, res) => controller.deleteUser(req, res)),
   );
 
   return router;
