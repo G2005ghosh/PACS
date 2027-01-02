@@ -7,6 +7,7 @@ import type { AuthConnectionProvider } from '../auth/models/index.js';
 import type { AuthAuditRepository } from '../auth/repositories/authAudit.repository.js';
 import { createUploadsController } from './controllers/uploads.controller.js';
 import { createUploadsRouter } from './routes/uploads.routes.js';
+import { createImportService, type ImportService } from './services/import.service.js';
 import { createUploadsService, type UploadsService } from './services/uploads.service.js';
 import { createStorageProviderFromEnv, type StorageProvider } from './storage/index.js';
 
@@ -23,6 +24,7 @@ export interface CreateUploadsModuleDeps {
 
 export interface UploadsModule {
   uploadsService: UploadsService;
+  importService: ImportService;
   uploadsRouter: Router;
 }
 
@@ -34,12 +36,17 @@ export function createUploadsModule(deps: CreateUploadsModuleDeps): UploadsModul
     logger: deps.logger,
     storageProvider,
   });
-  const controller = createUploadsController(uploadsService);
+  const importService = createImportService({
+    getDatabaseConnection: deps.getDatabaseConnection,
+    authAuditRepository: deps.authAuditRepository,
+    logger: deps.logger,
+  });
+  const controller = createUploadsController(uploadsService, importService);
   const uploadsRouter = createUploadsRouter({
     controller,
     authenticate: deps.authenticate,
     requirePermission: deps.requirePermission,
     applyDataScope: deps.applyDataScope,
   });
-  return { uploadsService, uploadsRouter };
+  return { uploadsService, importService, uploadsRouter };
 }

@@ -115,6 +115,8 @@ export interface UploadBatchDto {
   summary: DataUploadRecord['summary'];
   parentUploadId: string | null;
   version: number;
+  importStatus: NonNullable<DataUploadRecord['importStatus']>;
+  importTargetCollection: string | null;
 }
 
 export interface UploadRowDto {
@@ -127,6 +129,9 @@ export interface UploadRowDto {
   errors: UploadRowError[];
   ignoreReason: string | null;
   duplicateOfId: string | null;
+  importOutcome: NonNullable<UploadRowRecord['importOutcome']>;
+  importReason: string | null;
+  importTargetId: string | null;
 }
 
 export interface UploadsServiceDeps {
@@ -214,6 +219,8 @@ function toBatchDto(doc: DataUploadRecord, att: AttachmentRecord | null): Upload
     },
     parentUploadId: doc.parentUploadId ? doc.parentUploadId.toString() : null,
     version: typeof doc.version === 'number' && doc.version >= 1 ? doc.version : 1,
+    importStatus: doc.importStatus ?? 'NOT_STARTED',
+    importTargetCollection: doc.importTargetCollection ?? null,
   };
 }
 
@@ -228,6 +235,9 @@ function toRowDto(row: UploadRowRecord): UploadRowDto {
     errors: row.errors ?? [],
     ignoreReason: row.ignoreReason ?? null,
     duplicateOfId: row.duplicateOfId ? row.duplicateOfId.toString() : null,
+    importOutcome: row.importOutcome ?? 'PENDING',
+    importReason: row.importReason ?? null,
+    importTargetId: row.importTargetId ? row.importTargetId.toString() : null,
   };
 }
 

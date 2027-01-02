@@ -10,6 +10,8 @@ import type { ApplyDataScopeOptions } from '../../../types/rbac.js';
 import type { UploadsController } from '../controllers/uploads.controller.js';
 import {
   createUploadBodySchema,
+  importApprovalBodySchema,
+  importExecuteBodySchema,
   listUploadRowsQuerySchema,
   listUploadsQuerySchema,
   reuploadBodySchema,
@@ -108,6 +110,34 @@ export function createUploadsRouter(deps: CreateUploadsRouterDeps): Router {
     ...guard('uploads:delete'),
     validateRequest({ params: uploadIdParamsSchema }),
     asyncHandler((req, res) => controller.deleteUpload(req, res)),
+  );
+
+  router.get(
+    '/:id/import-status',
+    ...guard('uploads:view'),
+    validateRequest({ params: uploadIdParamsSchema }),
+    asyncHandler((req, res) => controller.getImportStatus(req, res)),
+  );
+
+  router.post(
+    '/:id/import-preview',
+    ...guard('uploads:view'),
+    validateRequest({ params: uploadIdParamsSchema }),
+    asyncHandler((req, res) => controller.previewImport(req, res)),
+  );
+
+  router.post(
+    '/:id/import-approval',
+    ...guard('uploads:update'),
+    validateRequest({ params: uploadIdParamsSchema, body: importApprovalBodySchema }),
+    asyncHandler((req, res) => controller.approveOrRejectImport(req, res)),
+  );
+
+  router.post(
+    '/:id/import-execute',
+    ...guard('uploads:update'),
+    validateRequest({ params: uploadIdParamsSchema, body: importExecuteBodySchema }),
+    asyncHandler((req, res) => controller.executeImport(req, res)),
   );
 
   return router;

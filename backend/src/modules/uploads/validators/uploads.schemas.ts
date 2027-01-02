@@ -59,7 +59,23 @@ export const listUploadRowsQuerySchema = z
   })
   .strict();
 
+export const importApprovalBodySchema = z
+  .object({
+    decision: z.enum(['APPROVED', 'REJECTED']),
+    confirmUploadRef: z.string().trim().min(1, 'confirmUploadRef is required').max(64),
+    reason: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
+export const importExecuteBodySchema = z
+  .object({
+    confirmUploadRef: z.string().trim().min(1, 'confirmUploadRef is required').max(64),
+  })
+  .strict();
+
 export type CreateUploadBody = z.infer<typeof createUploadBodySchema>;
 export type ReuploadBody = z.infer<typeof reuploadBodySchema>;
 export type ListUploadsQuery = z.infer<typeof listUploadsQuerySchema>;
 export type ListUploadRowsQuery = z.infer<typeof listUploadRowsQuerySchema>;
+export type ImportApprovalBody = z.infer<typeof importApprovalBodySchema>;
+export type ImportExecuteBody = z.infer<typeof importExecuteBodySchema>;

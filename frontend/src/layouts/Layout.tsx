@@ -67,6 +67,7 @@ const NAV_GROUPS: NavGroupConfig[] = [
     label: 'Operations & Workflow',
     items: [
       { key: 'uploads', label: 'Data Upload & Mgmt', to: '/uploads', icon: <Upload size={17} /> },
+      { key: 'uploads', label: 'Data Review & Import', to: '/data-review', icon: <CheckSquare size={17} /> },
       { key: 'complaints', label: 'Complaint Management', to: '/complaints', icon: <MessageSquareWarning size={17} /> },
       { key: 'solutions', label: 'Solution Management', to: '/solutions', icon: <CheckSquare size={17} /> },
       { key: 'files', label: 'File Movement', to: '/files', icon: <FolderKanban size={17} /> },
@@ -108,6 +109,7 @@ const NAV_GROUPS: NavGroupConfig[] = [
 ];
 
 const EXTRA_BREADCRUMBS: Record<string, { group: string; groupTo?: string; label: string }> = {
+  '/data-review': { group: 'Operations & Workflow', groupTo: '/uploads', label: 'Data Review & Import' },
   '/bank-accounts': { group: 'Monitoring & Finance', groupTo: '/loan-types', label: 'Bank Accounts' },
   '/admin': { group: 'Central Governance', groupTo: '/admin', label: 'Admin Control Center' },
   '/role-preview': { group: 'Central Governance', groupTo: '/role-preview', label: 'Role Dashboard Preview' },

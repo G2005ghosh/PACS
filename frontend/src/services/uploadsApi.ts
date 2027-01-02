@@ -7,6 +7,24 @@ export type UploadEntityType =
   | 'DEPARTMENTS'
   | 'BANK_STATEMENT';
 export type UploadStatus = 'QUEUED' | 'VALIDATING' | 'COMPLETED' | 'PARTIAL' | 'FAILED';
+export type ImportStatus =
+  | 'NOT_STARTED'
+  | 'PREVIEWED'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'IMPORTING'
+  | 'IMPORTED'
+  | 'PARTIAL'
+  | 'FAILED';
+export type RowImportOutcome =
+  | 'PENDING'
+  | 'ELIGIBLE'
+  | 'EXISTS'
+  | 'CONFLICT'
+  | 'PREFLIGHT_REJECTED'
+  | 'EXCLUDED'
+  | 'IMPORTED'
+  | 'FAILED';
 export type RowValidationStatus =
   | 'VALID'
   | 'REJECTED'
@@ -48,6 +66,54 @@ export interface UploadBatchDto {
   summary: UploadSummaryDto;
   parentUploadId: string | null;
   version?: number;
+  importStatus?: ImportStatus;
+  importTargetCollection?: string | null;
+}
+
+export interface ImportPreviewSummaryDto {
+  eligibleCount: number;
+  existingCount: number;
+  conflictCount: number;
+  preflightRejectedCount: number;
+  ignoredExcludedCount: number;
+  rejectedExcludedCount: number;
+  blockedReasons: string[];
+}
+
+export interface ImportStatusDto {
+  uploadId: string;
+  uploadRef: string;
+  entityType: UploadEntityType;
+  fileName: string;
+  uploadedByLoginId: string;
+  uploadedByRole: string;
+  targetLabel: string | null;
+  uploadStatus: UploadStatus;
+  scanStatus: 'PENDING' | 'CLEAN' | 'INFECTED';
+  importStatus: ImportStatus;
+  targetCollection: string | null;
+  targetBlockedReason: string | null;
+  summary: UploadSummaryDto;
+  previewedAt: string | null;
+  previewSummary: ImportPreviewSummaryDto | null;
+  approval: {
+    decision: 'APPROVED' | 'REJECTED';
+    decidedByLoginId: string;
+    decidedByRole: string;
+    decidedAt: string;
+    confirmUploadRef: string;
+    reason: string | null;
+    approvedEligibleCount: number;
+  } | null;
+  importStartedAt: string | null;
+  importCompletedAt: string | null;
+  importSummary: {
+    attemptedCount: number;
+    importedCount: number;
+    skippedExistingCount: number;
+    conflictCount: number;
+    failedCount: number;
+  } | null;
 }
 
 export interface UploadRowDto {
@@ -60,6 +126,9 @@ export interface UploadRowDto {
   errors: Array<{ field: string; message: string; rejectedValue?: string | null }>;
   ignoreReason?: string | null;
   duplicateOfId: string | null;
+  importOutcome?: RowImportOutcome;
+  importReason?: string | null;
+  importTargetId?: string | null;
 }
 
 function buildQuery(params: Record<string, string | number | undefined>): string {
@@ -246,5 +315,47 @@ export const uploadsApi = {
       throw new Error('Malformed upload deletion response.');
     }
     return res.data;
+  },
+
+  async getImportStatus(uploadId: string): Promise<ImportStatusDto> {
+    const res = await apiRequest<{ importStatus: ImportStatusDto }>(
+      `/uploads/${encodeURIComponent(uploadId)}/import-status`,
+      { method: 'GET', requiresAuth: true },
+    );
+    if (!res.data?.importStatus) throw new Error('Malformed import status response.');
+    return res.data.importStatus;
+  },
+
+  async previewImport(uploadId: string): Promise<ImportStatusDto> {
+    const res = await apiRequest<{ importStatus: ImportStatusDto }>(
+      `/uploads/${encodeURIComponent(uploadId)}/import-preview`,
+      { method: 'POST', requiresAuth: true },
+    );
+    if (!res.data?.importStatus) throw new Error('Malformed import preview response.');
+    return res.data.importStatus;
+  },
+
+  async approveOrRejectImport(
+    uploadId: string,
+    payload: { decision: 'APPROVED' | 'REJECTED'; confirmUploadRef: string; reason?: string },
+  ): Promise<ImportStatusDto> {
+    const res = await apiRequest<{ importStatus: ImportStatusDto }>(
+      `/uploads/${encodeURIComponent(uploadId)}/import-approval`,
+      { method: 'POST', body: payload, requiresAuth: true },
+    );
+    if (!res.data?.importStatus) throw new Error('Malformed import approval response.');
+    return res.data.importStatus;
+  },
+
+  async executeImport(
+    uploadId: string,
+    payload: { confirmUploadRef: string },
+  ): Promise<ImportStatusDto> {
+    const res = await apiRequest<{ importStatus: ImportStatusDto }>(
+      `/uploads/${encodeURIComponent(uploadId)}/import-execute`,
+      { method: 'POST', body: payload, requiresAuth: true },
+    );
+    if (!res.data?.importStatus) throw new Error('Malformed import execution response.');
+    return res.data.importStatus;
   },
 };

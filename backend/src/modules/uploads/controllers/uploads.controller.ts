@@ -3,9 +3,12 @@ import { ErrorCode, ForbiddenError, UnauthorizedError } from '../../../shared/er
 import { sendSuccess } from '../../../shared/httpResponse.js';
 import { extractClientIp } from '../../auth/security/rateLimiter.js';
 import type { UploadEntityType } from '../models/upload.models.js';
+import type { ImportService } from '../services/import.service.js';
 import type { UploadRequestMeta, UploadsService } from '../services/uploads.service.js';
 import type {
   CreateUploadBody,
+  ImportApprovalBody,
+  ImportExecuteBody,
   ListUploadRowsQuery,
   ListUploadsQuery,
   ReuploadBody,
@@ -39,9 +42,16 @@ export interface UploadsController {
   exportRejectedRows(req: Request, res: Response): Promise<void>;
   downloadUpload(req: Request, res: Response): Promise<void>;
   deleteUpload(req: Request, res: Response): Promise<void>;
+  getImportStatus(req: Request, res: Response): Promise<void>;
+  previewImport(req: Request, res: Response): Promise<void>;
+  approveOrRejectImport(req: Request, res: Response): Promise<void>;
+  executeImport(req: Request, res: Response): Promise<void>;
 }
 
-export function createUploadsController(service: UploadsService): UploadsController {
+export function createUploadsController(
+  service: UploadsService,
+  importService?: ImportService,
+): UploadsController {
   return {
     async getTemplate(req, res) {
       getMeta(req);
@@ -138,6 +148,42 @@ export function createUploadsController(service: UploadsService): UploadsControl
         meta,
       );
       sendSuccess(res, 200, result, meta.requestId);
+    },
+
+    async getImportStatus(req, res) {
+      const meta = getMeta(req);
+      if (!importService) throw new ForbiddenError('Import review service unavailable', ErrorCode.FORBIDDEN);
+      const status = await importService.getImportStatus(String(req.params['id']), meta.scope);
+      sendSuccess(res, 200, { importStatus: status }, meta.requestId);
+    },
+
+    async previewImport(req, res) {
+      const meta = getMeta(req);
+      if (!importService) throw new ForbiddenError('Import review service unavailable', ErrorCode.FORBIDDEN);
+      const status = await importService.previewImport(String(req.params['id']), meta);
+      sendSuccess(res, 200, { importStatus: status }, meta.requestId);
+    },
+
+    async approveOrRejectImport(req, res) {
+      const meta = getMeta(req);
+      if (!importService) throw new ForbiddenError('Import review service unavailable', ErrorCode.FORBIDDEN);
+      const status = await importService.approveOrRejectImport(
+        String(req.params['id']),
+        req.body as ImportApprovalBody,
+        meta,
+      );
+      sendSuccess(res, 200, { importStatus: status }, meta.requestId);
+    },
+
+    async executeImport(req, res) {
+      const meta = getMeta(req);
+      if (!importService) throw new ForbiddenError('Import review service unavailable', ErrorCode.FORBIDDEN);
+      const status = await importService.executeImport(
+        String(req.params['id']),
+        req.body as ImportExecuteBody,
+        meta,
+      );
+      sendSuccess(res, 200, { importStatus: status }, meta.requestId);
     },
   };
 }

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -831,6 +832,9 @@ export const UploadsPage: React.FC = () => {
                           <button type="button" className="btn btn-sm" onClick={() => { setActiveBatch(u); setRowsPage(1); setRowTab('ALL'); }}>
                             Inspect Rows
                           </button>
+                          <Link to={`/data-review?batchId=${encodeURIComponent(u.id)}`} className="btn btn-sm">
+                            Review &amp; Import
+                          </Link>
                           {canReupload && (
                             <button type="button" className="btn btn-sm" onClick={() => { setReuploadBatch(u); setReuploadFile(null); setReuploadError(null); }}>
                               <RotateCcw size={13} /> Re-upload

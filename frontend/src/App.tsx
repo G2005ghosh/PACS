@@ -20,6 +20,7 @@ import { RolePreviewPage } from './features/dashboard/RolePreviewPage';
 import { AdminControlCenterPage } from './features/admin/AdminControlCenterPage';
 import { UsersPage } from './features/users/UsersPage';
 import { UploadsPage } from './features/uploads/UploadsPage';
+import { DataReviewPage } from './features/uploads/DataReviewPage';
 import { ComplaintsPage } from './features/complaints/ComplaintsPage';
 import { SolutionsPage } from './features/solutions/SolutionsPage';
 import { NotificationsPage } from './features/notifications/NotificationsPage';
@@ -216,6 +217,7 @@ export default function App() {
               <Route path="/profile/security" element={<ProtectedShell><ProfileSecurityPage /></ProtectedShell>} />
               <Route path="/users" element={<ProtectedShell navKey="users" requiredPerm="users:view"><UsersPage /></ProtectedShell>} />
               <Route path="/uploads" element={<ProtectedShell navKey="uploads"><UploadsPage /></ProtectedShell>} />
+              <Route path="/data-review" element={<ProtectedShell navKey="uploads"><DataReviewPage /></ProtectedShell>} />
               <Route path="/complaints" element={<ProtectedShell navKey="complaints"><ComplaintsPage /></ProtectedShell>} />
               <Route path="/solutions" element={<ProtectedShell navKey="solutions"><SolutionsPage /></ProtectedShell>} />
               <Route path="/notifications" element={<ProtectedShell navKey="notifications"><NotificationsPage /></ProtectedShell>} />
