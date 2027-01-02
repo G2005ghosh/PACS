@@ -251,6 +251,7 @@ describe('uploads service validation, SEC-03 gate & RBAC', () => {
       validRows: 0,
       rejectedRows: 2,
       duplicateRows: 1,
+      ignoredRows: 0,
       failedRows: 0,
     });
     expect(insertedRows).toHaveLength(3);

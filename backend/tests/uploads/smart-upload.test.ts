@@ -223,8 +223,17 @@ describe('Smart schema auto-detection & row classification', () => {
   });
 
   it('rejects PDF files from automatic structured data detection', async () => {
+    const models = {
+      Attachment: {},
+      DataUpload: {},
+      UploadRow: {},
+      District: {},
+      Society: {},
+      Pacs: {},
+      Department: {},
+    };
     const svc = createUploadsService({
-      getDatabaseConnection: () => ({ readyState: 1, models: {} }) as unknown as Connection,
+      getDatabaseConnection: () => ({ readyState: 1, models }) as unknown as Connection,
       authAuditRepository: { append: vi.fn() },
       logger: mockLogger,
     });
